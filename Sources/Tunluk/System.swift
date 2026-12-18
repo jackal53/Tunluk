@@ -1,0 +1,280 @@
+import AppKit
+import ApplicationServices
+import ServiceManagement
+import TunlukCore
+
+enum Permissions {
+    static var isTrusted: Bool { AXIsProcessTrusted() }
+
+    static func prompt() {
+        PermissionHelper.shared.registerAccessibility()
+    }
+
+    static func openAccessibilitySettings() {
+        PermissionHelper.shared.request(.accessibility)
+    }
+
+    static func openDesktopAndDockSettings() {
+        open("x-apple.systempreferences:com.apple.Desktop-Settings.extension")
+    }
+
+    private static func open(_ s: String) {
+        if let url = URL(string: s) { NSWorkspace.shared.open(url) }
+    }
+}
+
+/// macOS 15+ has its own drag-to-edge tiling which would fight with ours.
+/// This conflict check only reads the native edge-tiling preferences.
+/// Key names are from public user reports, not Apple docs (see RESEARCH.md).
+enum NativeTiling {
+    static var edgeTilingProbablyOn: Bool {
+        guard #available(macOS 15, *) else { return false }
+        return bool("EnableTilingByEdgeDrag", default: true) || bool("EnableTopTilingByEdgeDrag", default: true)
+    }
+
+    private static func bool(_ key: String, default d: Bool) -> Bool {
+        let v = CFPreferencesCopyAppValue(key as CFString, "com.apple.WindowManager" as CFString)
+        return (v as? Bool) ?? d
+    }
+}
+
+/// User-level macOS appearance preferences. These keys are not documented APIs;
+/// the controls must never claim that every app or macOS release honors them.
+enum SystemWindowAppearance {
+    private static let marginKey = "EnableTiledWindowMargins" as CFString
+    private static let radiusKey = "NSConvolutionOverride1" as CFString
+    private static let windowManager = "com.apple.WindowManager" as CFString
+    /// Set while a value written by Tunluk is in place, so uninstall resets only what Tunluk changed.
+    private static let wroteMargins = "wroteTiledMargins"
+    private static let wroteRadius = "wroteCornerRadius"
+    /// macOS value before Tunluk's first write: "on", "off" or "absent".
+    private static let originalMargins = "originalTiledMargins"
+
+    /// On this macOS a missing key means no margins, while System Settings shows margins on by default.
+    /// So "default" is never a deleted key: it is the value found before Tunluk changed it, or margins on.
+    static var defaultTiledMargins: Bool {
+        switch UserDefaults.standard.string(forKey: originalMargins) {
+        case "off": return false
+        default: return true
+        }
+    }
+
+    static func restoreOnUninstall() {
+        if UserDefaults.standard.bool(forKey: wroteMargins) {
+            try? setTiledMargins(defaultTiledMargins)
+        }
+        if UserDefaults.standard.bool(forKey: wroteRadius) { try? setCornerRadius(nil) }
+    }
+
+    static var tiledMargins: Bool? {
+        CFPreferencesCopyValue(marginKey, windowManager,
+                               kCFPreferencesCurrentUser, kCFPreferencesAnyHost) as? Bool
+    }
+
+    static var cornerRadius: Double? {
+        guard let value = CFPreferencesCopyValue(radiusKey, kCFPreferencesAnyApplication,
+                                                kCFPreferencesCurrentUser, kCFPreferencesAnyHost) as? NSNumber else { return nil }
+        return value.doubleValue
+    }
+
+    /// Puts the default back; afterwards the setting counts as untouched (uninstall leaves it alone).
+    static func resetTiledMargins() throws {
+        try setTiledMargins(defaultTiledMargins)
+        UserDefaults.standard.set(false, forKey: wroteMargins)
+    }
+
+    static func setTiledMargins(_ value: Bool?) throws {
+        if UserDefaults.standard.string(forKey: originalMargins) == nil {
+            let before = tiledMargins
+            UserDefaults.standard.set(before == nil ? "absent" : (before! ? "on" : "off"), forKey: originalMargins)
+        }
+        CFPreferencesSetValue(marginKey, value as CFPropertyList?, windowManager,
+                              kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        guard CFPreferencesSynchronize(windowManager, kCFPreferencesCurrentUser, kCFPreferencesAnyHost),
+              tiledMargins == value else { throw AppearancePreferenceError.writeFailed }
+        UserDefaults.standard.set(value != nil, forKey: wroteMargins)
+    }
+
+    static func setCornerRadius(_ value: Double?) throws {
+        if let value, (!value.isFinite || !(0.01...40).contains(value)) {
+            throw AppearancePreferenceError.invalidRadius
+        }
+        CFPreferencesSetValue(radiusKey, value.map { NSNumber(value: $0) } as CFPropertyList?,
+                              kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        guard CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost),
+              cornerRadius == value else { throw AppearancePreferenceError.writeFailed }
+        UserDefaults.standard.set(value != nil, forKey: wroteRadius)
+    }
+}
+
+enum AppearancePreferenceError: LocalizedError {
+    case invalidRadius, writeFailed
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidRadius: return L("Enter a corner radius between 0.01 and 40.", "Köşe değeri 0,01 ile 40 arasında olmalı.")
+        case .writeFailed: return L("Couldn’t save or verify the macOS setting.", "macOS ayarı kaydedilemedi veya doğrulanamadı.")
+        }
+    }
+}
+
+/// Force Touch trackpad feedback when a snap zone is entered or changes.
+enum Haptics {
+    static func tick(force: Bool = false) {
+        let s = Settings.shared
+        guard force || s.hapticEnabled else { return }
+        let pattern: NSHapticFeedbackManager.FeedbackPattern
+        switch s.hapticPattern {
+        case 0: pattern = .alignment
+        case 1: pattern = .generic
+        default: pattern = .levelChange
+        }
+        // Lands with the frame that shows the preview, not ahead of it.
+        NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .drawCompleted)
+    }
+}
+
+enum LoginItem {
+    static var isEnabled: Bool { SMAppService.mainApp.status == .enabled }
+
+    static func set(_ on: Bool) throws {
+        if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+    }
+}
+
+enum DisplayManager {
+    static var primaryHeight: CGFloat { NSScreen.screens.first?.frame.height ?? 0 }
+
+    /// All displays in the global top-left coordinate space.
+    static func displays() -> [DisplayInfo] {
+        let h = primaryHeight
+        return NSScreen.screens.map { s in
+            let id = (s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
+            return DisplayInfo(id: id,
+                               frame: Geometry.flip(s.frame, primaryHeight: h),
+                               visibleFrame: Geometry.flip(s.visibleFrame, primaryHeight: h))
+        }
+    }
+}
+
+/// Persists snap records so "shrink on drag" survives app restarts.
+enum RestorePersistence {
+    private static let key = "restoreSnapshot"   // old "restoreRecords" (no boot time) is ignored
+
+    /// Seconds since epoch of the last boot (sysctl kern.boottime, public API).
+    static func bootTime() -> Int64? {
+        var tv = timeval()
+        var size = MemoryLayout<timeval>.stride
+        guard sysctlbyname("kern.boottime", &tv, &size, nil, 0) == 0 else { return nil }
+        return Int64(tv.tv_sec)
+    }
+
+    static func load() -> [RestoreStore.Entry] {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let snap = try? JSONDecoder().decode(RestoreSnapshot.self, from: data) else { return [] }
+        return snap.validEntries(currentBootTime: bootTime())
+    }
+
+    static func save(_ entries: [RestoreStore.Entry]) {
+        let snap = RestoreSnapshot(bootTime: bootTime(), entries: entries)
+        guard let data = try? JSONEncoder().encode(snap) else { return }
+        UserDefaults.standard.set(data, forKey: key)
+        UserDefaults.standard.removeObject(forKey: "restoreRecords")
+    }
+}
+
+final class Settings {
+    static let shared = Settings()
+    private let d = UserDefaults.standard
+
+    private func value<T>(_ key: String, _ fallback: T) -> T { d.object(forKey: key) as? T ?? fallback }
+
+    var enabled: Bool {
+        get { value("enabled", true) }
+        set { d.set(newValue, forKey: "enabled") }
+    }
+    var triggerDistance: Double {
+        get {
+            let stored = value("triggerDistance", 30.0)
+            let presets: [Double] = [3, 15, 30, 45]
+            let nearest = presets.min { abs($0 - stored) < abs($1 - stored) } ?? 30
+            if nearest != stored { d.set(nearest, forKey: "triggerDistance") }
+            return nearest
+        }
+        set { d.set(newValue, forKey: "triggerDistance") }
+    }
+    var adaptive: Bool {
+        get { value("adaptive", false) }
+        set { d.set(newValue, forKey: "adaptive") }
+    }
+    var bottomEdgeSnaps: Bool {
+        get { value("bottomEdgeSnaps", true) }
+        set { d.set(newValue, forKey: "bottomEdgeSnaps") }
+    }
+    var gap: Double {
+        get { value("gap", 4.0) }
+        set { d.set(newValue, forKey: "gap") }
+    }
+    var restoreOnDrag: Bool {
+        get { value("restoreOnDrag", true) }
+        set { d.set(newValue, forKey: "restoreOnDrag") }
+    }
+    var hapticEnabled: Bool {
+        get { value("hapticEnabled", true) }
+        set { d.set(newValue, forKey: "hapticEnabled") }
+    }
+    /// 0 = hafif (.alignment), 1 = orta (.generic), 2 = belirgin (.levelChange)
+    var hapticPattern: Int {
+        get { value("hapticPattern", 2) }
+        set { d.set(newValue, forKey: "hapticPattern") }
+    }
+    var snapAssistEnabled: Bool {
+        get { value("snapAssistEnabled", true) }
+        set { d.set(newValue, forKey: "snapAssistEnabled") }
+    }
+    var keyboardTiling: Bool {
+        get { value("keyboardTiling", false) }
+        set { d.set(newValue, forKey: "keyboardTiling") }
+    }
+    var fillRemaining: Bool {
+        get { value("fillRemaining", true) }
+        set { d.set(newValue, forKey: "fillRemaining") }
+    }
+    var linkedResize: Bool {
+        get { value("linkedResize", true) }
+        set { d.set(newValue, forKey: "linkedResize") }
+    }
+    var snapBarEnabled: Bool {
+        get { value("snapBarEnabled", true) }
+        set { d.set(newValue, forKey: "snapBarEnabled") }
+    }
+    var middleScrollEnabled: Bool {
+        get { value("middleScrollEnabled", false) }
+        set { d.set(newValue, forKey: "middleScrollEnabled") }
+    }
+    /// Multiplier for middle-button scrolling speed.
+    var middleScrollSpeed: Double {
+        get { min(max(value("middleScrollSpeed", 1.0), 0.25), 3) }
+        set { d.set(newValue, forKey: "middleScrollSpeed") }
+    }
+    /// Apps, besides web browsers, where middle-button scrolling works. Chosen by the user.
+    var middleScrollApps: [String] {
+        get { value("middleScrollApps", [String]()) }
+        set { d.set(newValue, forKey: "middleScrollApps") }
+    }
+    var excludedBundleIDs: [String] {
+        get { value("excludedBundleIDs", [String]()) }
+        set { d.set(newValue, forKey: "excludedBundleIDs") }
+    }
+
+    func edgeConfig() -> EdgeConfig {
+        var c = EdgeConfig()
+        c.triggerDistance = CGFloat(triggerDistance)
+        c.releaseDistance = CGFloat(triggerDistance) + 15
+        c.sharedEdgeMargin = min(30, CGFloat(triggerDistance))
+        c.sharedEdgeRelease = c.sharedEdgeMargin + 15
+        c.adaptive = adaptive
+        c.bottomEdgeSnaps = bottomEdgeSnaps
+        return c
+    }
+}
