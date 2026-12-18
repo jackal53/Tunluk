@@ -1,5 +1,9 @@
 # Changelog
 
+## Yayınlanmamış
+
+- Yerleştirme yardımcısında pencere seçim kartları artık pencerenin gerçek en-boy oranıyla, düzenli satırlar halinde diziliyor.
+
 ## 0.7.6 — Küçük düzeltmeler
 
 - Küçük hatalar düzeltildi.

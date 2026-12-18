@@ -57,7 +57,8 @@ private final class WindowCard: NSButton {
         shape.stroke()
 
         let footer: CGFloat = 32
-        let stage = NSRect(x: rect.minX + 8, y: rect.minY + 8, width: rect.width - 16, height: rect.height - footer - 8)
+        let base = bounds.insetBy(dx: 4, dy: 4)   // constant so the thumbnail keeps the window's aspect when selected
+        let stage = NSRect(x: base.minX + 8, y: base.minY + 8, width: base.width - 16, height: base.height - footer - 8)
         if stage.width > 1, stage.height > 1 {
             let image = thumbnail
             if let image, image.size.width > 0, image.size.height > 0 {
@@ -82,10 +83,10 @@ private final class WindowCard: NSButton {
                 }
             }
         }
-        item.icon?.draw(in: CGRect(x: rect.minX + 10, y: rect.maxY - 24, width: 16, height: 16))
+        item.icon?.draw(in: CGRect(x: base.minX + 10, y: base.maxY - 24, width: 16, height: 16))
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byTruncatingTail
-        (item.title as NSString).draw(in: CGRect(x: rect.minX + 32, y: rect.maxY - 24, width: max(1, rect.width - 42), height: 16),
+        (item.title as NSString).draw(in: CGRect(x: base.minX + 32, y: base.maxY - 24, width: max(1, base.width - 42), height: 16),
             withAttributes: [.font: BrandFont.nativeText(12),
                              .foregroundColor: NSColor(white: 1, alpha: selected ? 1 : 0.88), .paragraphStyle: style])
     }
@@ -96,7 +97,6 @@ private final class AssistGrid: NSVisualEffectView {
     let grid = FlippedGrid()
     let heading = NSTextField(labelWithString: L("Which window goes on this side?", "Bu tarafa hangi pencere gelsin?"))
     var cards: [WindowCard] = []
-    var columns = 1
     var selection = 0
     var choose: ((Int) -> Void)?
 
@@ -164,28 +164,26 @@ private final class AssistGrid: NSVisualEffectView {
         let width = scroll.contentSize.width
         let viewport = scroll.contentSize.height
         let gap: CGFloat = 6
-        let count = max(1, cards.count)
-        func metrics(_ c: Int) -> (w: CGFloat, h: CGFloat, content: CGFloat) {
-            let w = max(1, min(320, (width - CGFloat(c - 1) * gap) / CGFloat(c)))
-            let h = max(100, (w - 16) * 0.625 + 48)
-            let rows = (count + c - 1) / c
-            return (w, h, CGFloat(rows) * (h + gap) - gap)
+        // Card = thumbnail at the window's own aspect + 24 pt side chrome + 48 pt label chrome (see WindowCard.draw).
+        let aspects = cards.map { c -> CGFloat in
+            let f = c.item.frame
+            return f.width > 0 && f.height > 0 ? f.width / f.height : 1.6
         }
-        // Largest cards that still fit without scrolling; otherwise old density (>=150pt wide) with scrolling.
-        var best: Int?
-        for c in 1...min(count, 6) where metrics(c).content <= viewport + 0.5 {
-            if best == nil || metrics(c).w > metrics(best!).w + 0.5 { best = c }
-        }
-        columns = best ?? max(1, min(4, min(cards.count, Int((width + gap) / 150))))
-        let m = metrics(columns)
-        let height = max(viewport, m.content)
-        grid.frame.size = CGSize(width: width, height: height)
-        let offset = max(0, (viewport - m.content) / 2)
-        let used = CGFloat(min(columns, count)) * (m.w + gap) - gap
-        let xOffset = max(0, (width - used) / 2)
-        for (i, card) in cards.enumerated() {
-            card.frame = CGRect(x: xOffset + CGFloat(i % columns) * (m.w + gap), y: offset + CGFloat(i / columns) * (m.h + gap), width: m.w, height: m.h)
-        }
+        let cap = max(100, min(viewport * 0.45, 320))
+        let frames = PlacementAssistLayout.justifiedRows(in: CGSize(width: width, height: viewport), aspects: aspects, gap: gap,
+                                                         insetX: 24, extraHeight: 48, maxThumbHeight: cap)
+        grid.frame.size = CGSize(width: width, height: max(viewport, frames.map(\.maxY).max() ?? 0))
+        for (card, frame) in zip(cards, frames) { card.frame = frame }
+    }
+
+    /// Up/down: card in the adjacent row whose horizontal center is closest. Nil when there is no such row.
+    func verticalNeighbor(down: Bool) -> Int? {
+        guard cards.indices.contains(selection) else { return nil }
+        let cur = cards[selection].frame
+        let rowsY = cards.map(\.frame.minY).filter { down ? $0 > cur.minY + 0.5 : $0 < cur.minY - 0.5 }
+        guard let targetY = down ? rowsY.min() : rowsY.max() else { return nil }
+        return cards.indices.filter { abs(cards[$0].frame.minY - targetY) < 0.5 }
+            .min { abs(cards[$0].frame.midX - cur.midX) < abs(cards[$1].frame.midX - cur.midX) }
     }
 }
 
@@ -296,8 +294,9 @@ final class PlacementAssistController {
                     return true
                 case 123: delta = -1
                 case 124: delta = 1
-                case 125: delta = grid.columns
-                case 126: delta = -grid.columns
+                case 125, 126:
+                    if let next = grid.verticalNeighbor(down: key == 125) { grid.select(next) }
+                    return true
                 default: return false
                 }
                 grid.select(max(0,min(grid.cards.count-1,grid.selection+delta)))
@@ -366,38 +365,45 @@ final class PlacementAssistController {
 
 #if tunluk_dev
     @MainActor static func render(to path: String) throws {
-        let titles = [L("My Documents", "Belgelerim"), L("Weekly plan", "Haftalık plan"), L("Research notes", "Araştırma notları"), L("Design resources", "Tasarım kaynakları")]
-        let apps = ["Finder", "Calendar", "Notes", "Mail"]
-        let ids = ["com.apple.finder", "com.apple.iCal", "com.apple.Notes", "com.apple.mail"]
+        let titles = [L("My Documents", "Belgelerim"), L("Weekly plan", "Haftalık plan"), L("Research notes", "Araştırma notları"),
+                      L("Design resources", "Tasarım kaynakları"), L("Inbox", "Gelen kutusu")]
+        let apps = ["Finder", "Calendar", "Notes", "Mail", "Safari"]
+        let ids = ["com.apple.finder", "com.apple.iCal", "com.apple.Notes", "com.apple.mail", "com.apple.Safari"]
+        let aspects: [CGFloat] = [0.75, 1.6, 1.78, 1.0, 0.9]
         let windows = titles.indices.map { i in
-            SwitchWindow(id: UInt32(i+1), pid: 0, title: titles[i], appName: apps[i], frame: .zero,
+            SwitchWindow(id: UInt32(i+1), pid: 0, title: titles[i], appName: apps[i], frame: CGRect(x: 0, y: 0, width: 1000 * aspects[i], height: 1000),
                 minimized: false, hidden: false, otherSpace: false, zOrder: i, element: nil,
                 icon: NSWorkspace.shared.urlForApplication(withBundleIdentifier: ids[i]).map { NSWorkspace.shared.icon(forFile: $0.path) })
         }
-        func fake(_ c1: NSColor, _ c2: NSColor) -> NSImage {
-            let img = NSImage(size: NSSize(width: 1200, height: 750))
+        func fake(_ c1: NSColor, _ c2: NSColor, aspect: CGFloat) -> NSImage {
+            let size = NSSize(width: 1200 * min(1, aspect), height: 1200 / max(1, aspect))
+            let img = NSImage(size: size)
             img.lockFocus()
-            NSGradient(starting: c1, ending: c2)?.draw(in: NSRect(x: 0, y: 0, width: 1200, height: 750), angle: 35)
+            NSGradient(starting: c1, ending: c2)?.draw(in: NSRect(origin: .zero, size: size), angle: 35)
             NSColor(white: 1, alpha: 0.18).setFill()
-            NSRect(x: 0, y: 690, width: 1200, height: 60).fill()
-            NSRect(x: 60, y: 120, width: 520, height: 24).fill()
-            NSRect(x: 60, y: 180, width: 760, height: 24).fill()
+            NSRect(x: 0, y: size.height - 60, width: size.width, height: 60).fill()
+            NSRect(x: 60, y: 120, width: size.width * 0.45, height: 24).fill()
+            NSRect(x: 60, y: 180, width: size.width * 0.6, height: 24).fill()
             img.unlockFocus()
             return img
         }
-        let thumbs = [fake(.systemIndigo, .systemTeal), fake(.systemOrange, .systemPink), fake(.systemGreen, .systemBlue), fake(.darkGray, .black)]
-        let size = CGSize(width: 756, height: 945)
-        let view = AssistGrid(frame: CGRect(origin: .zero, size: size), windows: windows)
-        for (i, card) in view.cards.enumerated() where i < thumbs.count { card.thumbnail = thumbs[i] }
-        view.select(1)
-        let host = NSPanel(contentRect: view.bounds, styleMask: .borderless, backing: .buffered, defer: true)
-        host.contentView = view
-        view.layer?.backgroundColor = NSColor(white: 0.12, alpha: 1).cgColor
-        view.layoutSubtreeIfNeeded()
-        guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { throw CocoaError(.fileWriteUnknown) }
-        view.cacheDisplay(in: view.bounds, to: bitmap)
-        guard let png = bitmap.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
-        try png.write(to: URL(fileURLWithPath: path), options: .atomic)
+        let colors: [(NSColor, NSColor)] = [(.systemIndigo, .systemTeal), (.systemOrange, .systemPink), (.systemGreen, .systemBlue), (.darkGray, .black), (.systemPurple, .systemRed)]
+        let thumbs = colors.indices.map { fake(colors[$0].0, colors[$0].1, aspect: aspects[$0]) }
+        func shot(_ size: CGSize, _ out: String) throws {
+            let view = AssistGrid(frame: CGRect(origin: .zero, size: size), windows: windows)
+            for (i, card) in view.cards.enumerated() where i < thumbs.count { card.thumbnail = thumbs[i] }
+            view.select(1)
+            let host = NSPanel(contentRect: view.bounds, styleMask: .borderless, backing: .buffered, defer: true)
+            host.contentView = view
+            view.layer?.backgroundColor = NSColor(white: 0.12, alpha: 1).cgColor
+            view.layoutSubtreeIfNeeded()
+            guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { throw CocoaError(.fileWriteUnknown) }
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            guard let png = bitmap.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
+            try png.write(to: URL(fileURLWithPath: out), options: .atomic)
+        }
+        try shot(CGSize(width: 756, height: 945), path)                       // tall half-screen area
+        try shot(CGSize(width: 1512, height: 520), path.replacingOccurrences(of: ".png", with: "-wide.png"))
     }
 #endif
 }

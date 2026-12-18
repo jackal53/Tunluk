@@ -580,3 +580,74 @@ final class KeyboardTilingTests: XCTestCase {
         XCTAssertNil(act(115, c: false))
     }
 }
+
+
+final class JustifiedRowsLayoutTests: XCTestCase {
+    private let gap: CGFloat = 6, insetX: CGFloat = 24, extra: CGFloat = 48
+    private func lay(_ size: CGSize, _ aspects: [CGFloat], cap: CGFloat = 320) -> [CGRect] {
+        PlacementAssistLayout.justifiedRows(in: size, aspects: aspects, gap: gap, insetX: insetX, extraHeight: extra, maxThumbHeight: cap)
+    }
+    private func rows(_ f: [CGRect]) -> [[CGRect]] {
+        var out: [[CGRect]] = []
+        for r in f { if let last = out.last?.first, abs(last.minY - r.minY) < 0.5 { out[out.count - 1].append(r) } else { out.append([r]) } }
+        return out
+    }
+    private let mixed: [CGFloat] = [0.75, 1.6, 1.78, 1.0, 0.9]
+
+    func testInsideAreaNoOverlapAndOrder() {
+        let size = CGSize(width: 708, height: 880)
+        for aspects in [mixed, [1.6], [1, 2], Array(repeating: 1.5, count: 12), (0..<25).map { CGFloat(0.6 + 0.07 * Double($0)) }] {
+            let f = lay(size, aspects)
+            XCTAssertEqual(f.count, aspects.count)
+            let area = CGRect(origin: .zero, size: size).insetBy(dx: -0.01, dy: -0.01)
+            for (i, a) in f.enumerated() {
+                XCTAssertTrue(area.contains(a))
+                for b in f[(i + 1)...] { XCTAssertTrue(a.intersection(b).isNull || a.intersection(b).width < 0.01 || a.intersection(b).height < 0.01) }
+            }
+            // reading order: rows top->bottom, left->right inside a row
+            for (a, b) in zip(f, f.dropFirst()) {
+                XCTAssertTrue(b.minY > a.minY + 0.5 || (abs(b.minY - a.minY) < 0.5 && b.minX >= a.maxX))
+            }
+        }
+    }
+
+    func testRowsShareHeightAndFillWidth() {
+        let size = CGSize(width: 708, height: 880)
+        let rs = rows(lay(size, mixed))
+        for r in rs { XCTAssertEqual(Set(r.map { ($0.height * 100).rounded() }).count, 1) }
+        for r in rs.dropLast() { XCTAssertEqual(r.last!.maxX - r.first!.minX, size.width, accuracy: 0.5) }
+    }
+
+    func testThumbnailAspectPreserved() {
+        let f = lay(CGSize(width: 708, height: 880), mixed)
+        for (r, a) in zip(f, mixed) { XCTAssertEqual((r.width - insetX) / (r.height - extra), a, accuracy: 0.01) }
+    }
+
+    func testSingleWindowCappedAndCentered() {
+        let size = CGSize(width: 700, height: 900)
+        let f = lay(size, [1.5], cap: 300)
+        XCTAssertEqual(f.count, 1)
+        XCTAssertEqual(f[0].height - extra, 300, accuracy: 0.01)
+        XCTAssertEqual(f[0].midX, size.width / 2, accuracy: 0.5)
+        XCTAssertEqual(f[0].midY, size.height / 2, accuracy: 0.5)
+    }
+
+    func testManyWindowsStillFit() {
+        let size = CGSize(width: 600, height: 700)
+        let f = lay(size, (0..<40).map { _ in 1.6 })
+        XCTAssertEqual(f.count, 40)
+        XCTAssertTrue(CGRect(origin: .zero, size: size).insetBy(dx: -0.01, dy: -0.01).contains(f.reduce(f[0]) { $0.union($1) }))
+    }
+
+    func testLastRowNotTallerThanPrevious() {
+        let rs = rows(lay(CGSize(width: 708, height: 880), [1.6, 1.6, 1.6, 1.6, 1.6, 1.6, 1.6]))
+        if rs.count > 1 { XCTAssertLessThanOrEqual(rs.last![0].height, rs[rs.count - 2][0].height + 0.01) }
+    }
+
+    func testAspectClampAndInvalid() {
+        XCTAssertEqual(PlacementAssistLayout.clampedAspect(10), 2.5)
+        XCTAssertEqual(PlacementAssistLayout.clampedAspect(0.1), 0.5)
+        XCTAssertEqual(PlacementAssistLayout.clampedAspect(.nan), 1.6)
+        XCTAssertTrue(lay(CGSize(width: 500, height: 500), []).isEmpty)
+    }
+}

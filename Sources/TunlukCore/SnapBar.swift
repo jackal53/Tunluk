@@ -114,3 +114,114 @@ public enum PlacementAssistLayout {
         return remaining(in: cells.map(\.unitRect), filled: zone.unitRect)
     }
 }
+
+/// Justified-rows card layout (photo-gallery style) for the placement-assist window picker.
+/// Frames are in a top-left origin (y grows downward) space of `size`, in input order.
+/// Each card = thumbnail (window aspect) + `insetX` horizontal chrome + `extraHeight` vertical chrome (label etc.).
+public extension PlacementAssistLayout {
+    static func clampedAspect(_ value: CGFloat) -> CGFloat {
+        guard value.isFinite, value > 0 else { return 1.6 }
+        return min(2.5, max(0.5, value))
+    }
+
+    static func justifiedRows(in size: CGSize, aspects raw: [CGFloat], gap: CGFloat, insetX: CGFloat,
+                              extraHeight: CGFloat, maxThumbHeight: CGFloat) -> [CGRect] {
+        let n = raw.count
+        guard n > 0, size.width > 0, size.height > 0 else { return [] }
+        let a = raw.map(clampedAspect)
+        let W = size.width, H = size.height
+        let cap = max(1, maxThumbHeight)
+        var prefix = [CGFloat](repeating: 0, count: n + 1)
+        for i in 0..<n { prefix[i + 1] = prefix[i] + a[i] }
+        // Thumbnail height that makes cards [i, j) fill the width exactly.
+        func stretched(_ i: Int, _ j: Int) -> CGFloat {
+            let k = CGFloat(j - i)
+            let free = W - (k - 1) * gap - k * insetX
+            return free > 1 ? free / (prefix[j] - prefix[i]) : 0
+        }
+        // dp[k][j]: first j cards in k full rows, minimizing the tallest row (balanced rows).
+        let inf = CGFloat.infinity
+        var dp = [[CGFloat]](repeating: [CGFloat](repeating: inf, count: n + 1), count: n + 1)
+        var choice = [[Int]](repeating: [Int](repeating: 0, count: n + 1), count: n + 1)
+        dp[0][0] = 0
+        if n >= 1 {
+            for k in 1...n {
+                for j in k...n {
+                    for m in (k - 1)..<j where dp[k - 1][m] < inf {
+                        let h = stretched(m, j)
+                        guard h > 0 else { continue }
+                        let v = max(dp[k - 1][m], h)
+                        if v < dp[k][j] { dp[k][j] = v; choice[k][j] = m }
+                    }
+                }
+            }
+        }
+        func partition(rows k: Int, upTo j: Int) -> [Range<Int>] {
+            var out: [Range<Int>] = []
+            var end = j
+            for r in stride(from: k, to: 0, by: -1) { let m = choice[r][end]; out.append(m..<end); end = m }
+            return out.reversed()
+        }
+        func heights(_ rows: [Range<Int>]) -> [CGFloat] {
+            var hs: [CGFloat] = []
+            for (idx, r) in rows.enumerated() {
+                var h = min(stretched(r.lowerBound, r.upperBound), cap)
+                if idx == rows.count - 1, idx > 0 { h = min(h, hs[idx - 1]) }
+                hs.append(h)
+            }
+            return hs
+        }
+        func total(_ hs: [CGFloat]) -> CGFloat { hs.reduce(0, +) + CGFloat(hs.count) * extraHeight + CGFloat(hs.count - 1) * gap }
+        func area(_ rows: [Range<Int>], _ hs: [CGFloat]) -> CGFloat {
+            zip(rows, hs).reduce(0) { acc, p in acc + (prefix[p.0.upperBound] - prefix[p.0.lowerBound]) * p.1 * p.1 }
+        }
+        var best: (rows: [Range<Int>], hs: [CGFloat], area: CGFloat)?
+        var tightest: (rows: [Range<Int>], hs: [CGFloat], total: CGFloat)?
+        for r in 1...n {
+            for i in (r - 1)..<n {
+                var rows: [Range<Int>] = []
+                if r > 1 {
+                    guard dp[r - 1][i] < inf else { continue }
+                    rows = partition(rows: r - 1, upTo: i)
+                } else if i != 0 { continue }
+                rows.append(i..<n)
+                let hs = heights(rows)
+                guard hs.allSatisfy({ $0 > 0 }) else { continue }
+                let t = total(hs)
+                if tightest == nil || t < tightest!.total { tightest = (rows, hs, t) }
+                if t <= H + 0.001 {
+                    let ar = area(rows, hs)
+                    if best == nil || ar > best!.area + 0.001 { best = (rows, hs, ar) }
+                }
+            }
+        }
+        var rows: [Range<Int>], hs: [CGFloat]
+        if let best { rows = best.rows; hs = best.hs }
+        else if let tightest {
+            rows = tightest.rows
+            // Too many windows: shrink uniformly so everything stays inside the area.
+            let fixed = CGFloat(rows.count) * extraHeight + CGFloat(rows.count - 1) * gap
+            let sum = tightest.hs.reduce(0, +)
+            let s = max(1, H - fixed) / sum
+            hs = tightest.hs.map { max(1, $0 * min(1, s)) }
+        } else {
+            rows = (0..<n).map { $0..<($0 + 1) }
+            hs = rows.map { _ in 1 }
+        }
+        let block = total(hs)
+        var y = max(0, (H - block) / 2)
+        var frames = [CGRect](repeating: .zero, count: n)
+        for (r, h) in zip(rows, hs) {
+            let k = CGFloat(r.count)
+            let widths = r.map { a[$0] * h + insetX }
+            let rowW = widths.reduce(0, +) + (k - 1) * gap
+            var x = max(0, (W - rowW) / 2)
+            for (idx, i) in r.enumerated() {
+                frames[i] = CGRect(x: x, y: y, width: widths[idx], height: h + extraHeight)
+                x += widths[idx] + gap
+            }
+            y += h + extraHeight + gap
+        }
+        return frames
+    }
+}
