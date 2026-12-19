@@ -246,7 +246,7 @@ final class Settings {
     }
     /// Sticky display edge (beta): slow drags pause at the seam between displays; fast drags pass through.
     var stickyDisplayEdge: Bool {
-        get { value("stickyDisplayEdge", true) }
+        get { value("stickyDisplayEdge", false) }
         set { d.set(newValue, forKey: "stickyDisplayEdge") }
     }
     var snapBarEnabled: Bool {
