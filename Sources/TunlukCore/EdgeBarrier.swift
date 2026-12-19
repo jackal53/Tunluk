@@ -15,12 +15,8 @@ public struct EdgeBarrierConfig: Equatable, Sendable {
     public var backOff: CGFloat = 12
     /// The held cursor sits this far inside the source display.
     public var inset: CGFloat = 1
-    /// Approach zone before the seam (pt, on the source display) where the cursor is slowed down. 0 disables it.
-    public var brakeZone: CGFloat = 24
-    /// Share of the mouse travel along the seam normal that moves the cursor while braking (along-edge stays 1.0).
-    public var brakeFactor: CGFloat = 0.3
-    /// After crossing, the braked cursor is handed back to the mouse once it is this far inside the target display.
-    public var settle: CGFloat = 3
+    /// On release the cursor is placed this far inside the target display.
+    public var overshoot: CGFloat = 2
     public init() {}
 }
 
@@ -29,10 +25,8 @@ public enum EdgeBarrierAction: Equatable, Sendable {
     case pass
     /// Keep the cursor at this point (event location is rewritten to it).
     case hold(CGPoint)
-    /// The barrier opened (or braking ended): place the cursor here and let the mouse drive again.
+    /// The barrier opened: place the cursor here (just inside the other display) and continue normally.
     case release(CGPoint)
-    /// Braking (approach zone or gradual crossing): the barrier moves the cursor itself to this point.
-    case brake(CGPoint)
 }
 
 /// The shared border between two displays, as a directed crossing `from` -> `to`.
@@ -95,71 +89,20 @@ public struct EdgeBarrier: Sendable {
     }
     private var hold: Hold?
 
-    /// Cursor taken over by the barrier: slowed approach (`crossing == false`) or gradual crossing after the hold.
-    private struct Brake: Sendable {
-        let seam: EdgeSeam
-        var pos: CGPoint
-        var crossing: Bool
-    }
-    private var brake: Brake?
-
     public init(config: EdgeBarrierConfig = EdgeBarrierConfig()) { self.config = config }
 
     public var isHolding: Bool { hold != nil }
-    /// The barrier is moving the cursor itself (approach braking or gradual crossing).
-    public var isBraking: Bool { brake != nil }
 
     public mutating func setDisplays(_ d: [DisplayInfo]) {
         displays = d
         seams = EdgeSeam.seams(in: d)
         hold = nil
-        brake = nil
         last = nil
     }
 
     public mutating func reset() {
         hold = nil
-        brake = nil
         last = nil
-    }
-
-    /// Moves a braked cursor by the raw delta: seam-normal part scaled by `brakeFactor`, along-edge part 1.0.
-    private func step(_ b: Brake, _ delta: CGVector) -> CGPoint {
-        let s = b.seam
-        return s.point(across: s.across(b.pos) + s.acrossDelta(delta) * config.brakeFactor,
-                       along: s.along(b.pos) + s.alongDelta(delta))
-    }
-
-    private mutating func brakeFeed(_ b0: Brake, delta: CGVector, time: TimeInterval, speed: CGFloat) -> EdgeBarrierAction {
-        var b = b0
-        let s = b.seam
-        b.pos = step(b, delta)
-        let inside = (s.coordinate - s.across(b.pos)) * s.sign      // >0: still on the source display
-        if !s.range.contains(s.along(b.pos)) || inside > max(config.brakeZone, config.backOff) {
-            brake = nil; last = b.pos
-            return .release(b.pos)                                  // slid off the border / backed out of the zone
-        }
-        if b.crossing {
-            if -inside >= config.settle {
-                brake = nil; last = b.pos
-                return .release(b.pos)                              // far enough inside the target display
-            }
-        } else {
-            if speed > config.fastSpeed {
-                brake = nil; last = b.pos
-                return .release(b.pos)                              // sped up: stop interfering
-            }
-            if inside <= config.inset {
-                brake = nil
-                let al = s.along(b.pos)
-                hold = Hold(seam: s, start: time, push: 0, along: al)
-                let hp = s.point(across: s.coordinate - s.sign * config.inset, along: al)
-                last = hp
-                return .hold(hp)
-            }
-        }
-        brake = b; last = b.pos
-        return .brake(b.pos)
     }
 
     /// - point: event location (global top-left space); delta: raw mouse delta of the event;
@@ -178,8 +121,9 @@ public struct EdgeBarrier: Sendable {
             let toward = s.acrossDelta(delta) * s.sign
             if h.push >= config.pushThrough || (time - h.start >= config.holdDuration && toward > 0) {
                 hold = nil
-                let hp = s.point(across: s.coordinate - s.sign * config.inset, along: h.along)
-                return brakeFeed(Brake(seam: s, pos: hp, crossing: true), delta: delta, time: time, speed: speed)
+                let rp = s.point(across: s.coordinate + s.sign * config.overshoot, along: h.along)
+                last = rp
+                return .release(rp)
             }
             hold = h
             let hp = s.point(across: s.coordinate - s.sign * config.inset, along: h.along)
@@ -187,20 +131,7 @@ public struct EdgeBarrier: Sendable {
             return .hold(hp)
         }
 
-        if let b = brake { return brakeFeed(b, delta: delta, time: time, speed: speed) }
-
-        defer { if hold == nil && brake == nil { last = p } }
-        // Approach zone: slow, moving toward a seam, close to it on the overlapping part -> take over the cursor.
-        if config.brakeZone > 0, speed <= config.fastSpeed, let a = Geometry.display(at: p, in: displays) {
-            for s in seams where s.from == a.id && s.range.contains(s.along(p)) {
-                let inside = (s.coordinate - s.across(p)) * s.sign
-                if inside > 0, inside <= config.brakeZone, s.acrossDelta(delta) * s.sign > 0 {
-                    brake = Brake(seam: s, pos: p, crossing: false)
-                    last = p
-                    return .brake(p)
-                }
-            }
-        }
+        defer { if hold == nil { last = p } }
         guard let l = last,
               let a = Geometry.display(at: l, in: displays), let b = Geometry.display(at: p, in: displays), a.id != b.id,
               let s = seams.first(where: { $0.from == a.id && $0.to == b.id }) else { return .pass }

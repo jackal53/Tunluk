@@ -594,7 +594,7 @@ final class DragController {
         // Released while the barrier holds: the preview shown is the held display's zone, so judge (and drop)
         // at the hold point, never at wherever the mouse-up event reports.
         var p = pRaw
-        if let hp = edgeTap.controlledPoint { p = hp }
+        if let hp = edgeTap.holdPoint { p = hp }
         barrierHeld = edgeTap.holdPoint != nil   // sync: onChange may still be in flight
         cancelDwell()
         var lateStart = false
