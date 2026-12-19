@@ -302,8 +302,9 @@ private struct SwitcherView: View {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(isDark ? Color.black.opacity(0.2) : Color.white.opacity(0.42))
                 if let preview = model.previews[window.id] {
-                    // Whole window, never cropped: the tile has the window's own proportions.
-                    Image(nsImage: preview).resizable().interpolation(.high).scaledToFit()
+                    // The tile already has the window's proportions, so fill crops almost nothing for a normal
+                    // capture, and still covers the tile when a capture comes back at a different shape (video).
+                    Image(nsImage: preview).resizable().interpolation(.high).scaledToFill()
                         .frame(width: thumbWidth, height: thumbHeight)
                 } else if let icon = window.icon {
                     VStack(spacing: 8) {
