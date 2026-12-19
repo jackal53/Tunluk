@@ -249,12 +249,18 @@ final class PlacementAssistController {
             let available = targets.filter { cell in
                 !occupied.contains { Geometry.isNear($0.frame, cell.frame, tolerance: 4) }
             }
+            // Apps that can open web pages count as browsers (no hard-coded list).
+            let browserBundles = Set(NSWorkspace.shared.urlsForApplications(toOpen: URL(string: "https://example.com")!)
+                .compactMap { Bundle(url: $0)?.bundleIdentifier })
+            let browsers = Set(candidates.map(\.pid).filter {
+                browserBundles.contains(NSRunningApplication(processIdentifier: $0)?.bundleIdentifier ?? "")
+            })
             let sorted = candidates.filter { item in
                 !occupied.contains { $0.id == item.id && targets.contains { Geometry.isNear(item.frame, $0.frame, tolerance: 4) } }
             }.sorted { a,b in
-                let localA = display.frame.contains(CGPoint(x: a.frame.midX, y: a.frame.midY))
-                let localB = display.frame.contains(CGPoint(x: b.frame.midX, y: b.frame.midY))
-                return localA == localB ? (a.zOrder ?? .max) < (b.zOrder ?? .max) : localA
+                // Browsers first (always on the left), then the most recently used windows.
+                let browserA = browsers.contains(a.pid), browserB = browsers.contains(b.pid)
+                return browserA == browserB ? (a.zOrder ?? .max) < (b.zOrder ?? .max) : browserA
             }
             await MainActor.run { [weak self] in
                 guard let self, self.ended != nil else { return }
