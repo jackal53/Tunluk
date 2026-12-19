@@ -748,7 +748,10 @@ final class DragController {
             self.pendingVerifications.removeValue(forKey: id)
             guard !self.machine.isTracking, let f = win.frame else { return }   // user grabbed it again: leave it
             var now = expected
-            if !Geometry.isNear(f, expected, tolerance: 2) {
+            // Compare with the target too: a window can report its old size right away (Chromium moved across
+            // displays keeps its old bounds), so `expected` may already be the wrong frame.
+            let sizeOff = abs(f.width - target.width) > 2 || abs(f.height - target.height) > 2
+            if !Geometry.isNear(f, expected, tolerance: 2) || sizeOff {
                 win.setFrame(target)
                 now = self.fixUp(win, target: target, zone: zone, visible: display.visibleFrame)
                 self.store.recordSnap(windowID: id, SnapRecord(originalFrame: original, snappedFrame: now,
