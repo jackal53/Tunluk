@@ -49,10 +49,12 @@ final class EdgeTap {
             CGAssociateMouseAndMouseCursorPosition(0)
             safetyTimer?.invalidate()
             // Safety net: if the button is up (mouse-up missed, drag cancelled elsewhere), never stay detached.
-            safetyTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            let t = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
                 guard NSEvent.pressedMouseButtons & 1 == 0 else { return }
                 self?.releaseHold()
             }
+            RunLoop.main.add(t, forMode: .common)   // fire during menu tracking too
+            safetyTimer = t
         } else {
             safetyTimer?.invalidate()
             safetyTimer = nil
