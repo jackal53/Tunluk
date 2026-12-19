@@ -152,36 +152,54 @@ private final class SwitcherViewModel: ObservableObject {
 
 private enum SwitcherMetrics {
     static var scale: CGFloat = SwitcherSize.medium.scale
-    static var thumbWidth: CGFloat { (228 * scale).rounded() }
+    /// Target (maximum) thumbnail height; the size setting scales it. Rows shrink below it to fit the panel.
     static var thumbHeight: CGFloat { (144 * scale).rounded() }
     static let cardPadding: CGFloat = 10
     static let headerHeight: CGFloat = 36
-    static var cardWidth: CGFloat { thumbWidth + cardPadding * 2 }
-    static var cardHeight: CGFloat { cardPadding * 2 + headerHeight + 8 + thumbHeight }
+    static var cardInsetX: CGFloat { cardPadding * 2 }
+    static var cardExtraHeight: CGFloat { cardPadding * 2 + headerHeight + 8 }
     static let gap: CGFloat = 10
     static let outerPadding: CGFloat = 14
 
-    static func layout(count: Int, in space: NSRect, style: SwitcherStyle, search: Bool) -> (columns: Int, size: NSSize) {
+    /// `frames` are card frames (top-left origin, thumbnails at the window's own aspect) inside the padded content box.
+    struct Layout { var size: NSSize; var frames: [CGRect] = [] }
+
+    static func aspect(_ window: SwitchWindow) -> CGFloat {
+        window.frame.width > 0 && window.frame.height > 0 ? window.frame.width / window.frame.height : 1.6
+    }
+
+    static func layout(windows: [SwitchWindow], in space: NSRect, style: SwitcherStyle, search: Bool) -> Layout {
+        let count = windows.count
         let searchHeight: CGFloat = search ? 48 : 0
         if style == .titles {
-            return (1, NSSize(width: 420, height: min(space.height * 0.9, max(90, CGFloat(count) * 38 + 28 + searchHeight))))
+            return Layout(size: NSSize(width: 420, height: min(space.height * 0.9, max(90, CGFloat(count) * 38 + 28 + searchHeight))))
         }
         if style == .icons {
-            return (max(count, 1), NSSize(width: min(space.width * 0.9, max(190, CGFloat(count) * 88 + 28)), height: 128 + searchHeight))
+            return Layout(size: NSSize(width: min(space.width * 0.9, max(190, CGFloat(count) * 88 + 28)), height: 128 + searchHeight))
         }
+        guard count > 0 else { return Layout(size: NSSize(width: 280, height: 90)) }
+        let aspects = windows.map(aspect)
+        let cap = thumbHeight
         let usableWidth = space.width * 0.9 - outerPadding * 2
-        let columns = max(1, min(max(count, 1), Int((usableWidth + gap) / (cardWidth + gap))))
-        let rows = max(1, Int(ceil(Double(max(count, 1)) / Double(columns))))
-        let usedColumns = min(columns, max(count, 1))
-        let width = count == 0 ? 280 : CGFloat(usedColumns) * cardWidth + CGFloat(usedColumns - 1) * gap + outerPadding * 2
-        let fullHeight = count == 0 ? 90 : CGFloat(rows) * cardHeight + CGFloat(rows - 1) * gap + outerPadding * 2
-        return (columns, NSSize(width: width, height: min(fullHeight + searchHeight, space.height * 0.9)))
+        let maxHeight = space.height * 0.9 - searchHeight - outerPadding * 2
+        // One row at the target height if it fits; otherwise the full width, wrapped into balanced rows.
+        let natural = aspects.reduce(CGFloat(0)) { $0 + PlacementAssistLayout.clampedAspect($1) * cap + cardInsetX }
+            + CGFloat(count - 1) * gap
+        let width = max(search ? 380 : 0, min(usableWidth, natural))
+        let raw = PlacementAssistLayout.justifiedRows(in: CGSize(width: width, height: maxHeight), aspects: aspects, gap: gap,
+                                                      insetX: cardInsetX, extraHeight: cardExtraHeight, maxThumbHeight: cap)
+        let top = raw.map(\.minY).min() ?? 0
+        let frames = raw.map { $0.offsetBy(dx: 0, dy: -top) }
+        let contentHeight = frames.map(\.maxY).max() ?? 0
+        return Layout(size: NSSize(width: width + outerPadding * 2,
+                                   height: min(contentHeight + outerPadding * 2 + searchHeight, space.height * 0.9)),
+                      frames: frames)
     }
 }
 
 private struct SwitcherView: View {
     @ObservedObject var model: SwitcherViewModel
-    let columns: Int
+    let frames: [CGRect]
     let appearance: NSAppearance.Name
     let style: SwitcherStyle
     var renderingToImage = false
@@ -261,34 +279,32 @@ private struct SwitcherView: View {
     }
 
     private var grid: some View {
-        VStack(spacing: M.gap) {
-            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                HStack(spacing: M.gap) {
-                    ForEach(row, id: \.offset) { index, window in
-                        card(window, index: index, selected: index == model.selected)
-                    }
+        let windows = model.filtered
+        let bounds = frames.reduce(CGRect.null) { $0.union($1) }
+        // Cards sit at their justified-row frames; a stale frame list (mid-update) draws nothing.
+        return ZStack(alignment: .topLeading) {
+            if frames.count == windows.count {
+                ForEach(Array(windows.enumerated()), id: \.element.id) { index, window in
+                    card(window, index: index, selected: index == model.selected, frame: frames[index])
+                        .offset(x: frames[index].minX, y: frames[index].minY)
                 }
             }
         }
+        .frame(width: bounds.isNull ? 0 : bounds.maxX, height: bounds.isNull ? 0 : bounds.maxY, alignment: .topLeading)
         .padding(M.outerPadding)
     }
 
-    private var rows: [[(offset: Int, element: SwitchWindow)]] {
-        let items = Array(model.filtered.enumerated())
-        let width = max(columns, 1)
-        return stride(from: 0, to: items.count, by: width).map { Array(items[$0..<min($0 + width, items.count)]) }
-    }
-
-    private func card(_ window: SwitchWindow, index: Int, selected: Bool) -> some View {
+    @ViewBuilder private func card(_ window: SwitchWindow, index: Int, selected: Bool, frame: CGRect) -> some View {
+        let thumbWidth = max(1, frame.width - M.cardInsetX)
+        let thumbHeight = max(1, frame.height - M.cardExtraHeight)
         VStack(alignment: .leading, spacing: 8) {
             ZStack {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(isDark ? Color.black.opacity(0.2) : Color.white.opacity(0.42))
                 if let preview = model.previews[window.id] {
-                    // Fill the whole tile; crop overflow.
-                    Image(nsImage: preview).resizable().interpolation(.high).scaledToFill()
-                        .frame(width: M.thumbWidth, height: M.thumbHeight, alignment: .top)
-                        .clipped()
+                    // Whole window, never cropped: the tile has the window's own proportions.
+                    Image(nsImage: preview).resizable().interpolation(.high).scaledToFit()
+                        .frame(width: thumbWidth, height: thumbHeight)
                 } else if let icon = window.icon {
                     VStack(spacing: 8) {
                         Image(nsImage: icon).resizable().scaledToFit().frame(width: 52, height: 52)
@@ -298,7 +314,7 @@ private struct SwitcherView: View {
                     VStack { Spacer(); HStack { Spacer(); badge.padding(7) } }
                 }
             }
-            .frame(width: M.thumbWidth, height: M.thumbHeight)
+            .frame(width: thumbWidth, height: thumbHeight)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(alignment: .bottomLeading) {
                 Group {
@@ -321,11 +337,11 @@ private struct SwitcherView: View {
                     .truncationMode(.middle)
             }
             .lineLimit(1)
-            .frame(width: M.thumbWidth - 4, height: M.headerHeight, alignment: .leading)
+            .frame(width: max(1, thumbWidth - 4), height: M.headerHeight, alignment: .leading)
             .padding(.leading, 4)
         }
         .padding(M.cardPadding)
-        .frame(width: M.cardWidth, height: M.cardHeight)
+        .frame(width: frame.width, height: frame.height)
         // Glow only on the card shape, not on its text and thumbnail.
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
             .fill(Color.white.opacity(isDark ? (selected ? 0.12 : 0.06) : (selected ? 0.5 : 0.35)))
@@ -433,9 +449,9 @@ extension WindowSwitcher {
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         let space = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 700)
         let style = Settings.shared.switcherStyle
-        let layout = SwitcherMetrics.layout(count: model.windows.count, in: space, style: style, search: false)
+        let layout = SwitcherMetrics.layout(windows: model.windows, in: space, style: style, search: false)
         let appearance = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) ?? .aqua
-        let view = SwitcherView(model: model, columns: layout.columns, appearance: appearance,
+        let view = SwitcherView(model: model, frames: layout.frames, appearance: appearance,
                                 style: style, renderingToImage: true)
             .frame(width: layout.size.width, height: layout.size.height)
         let renderer = ImageRenderer(content: view)
@@ -619,6 +635,7 @@ final class WindowSwitcher {
     private var searchMouseMonitor: Any?
     private var searchResignObserver: Any?
     private var overlay: NSPanel?
+    private var cardFrames: [CGRect] = []   // justified-row frames of the filtered windows, for arrow navigation
     private var previewTask: Task<Void, Never>?
     private var mru: [FocusRecord] = []
     private var generation = 0 {
@@ -856,7 +873,7 @@ final class WindowSwitcher {
         panel.backgroundColor = .clear
         panel.hasShadow = true
         let appearance = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) ?? .aqua
-        if hostingView == nil { hostingView = NSHostingView(rootView: SwitcherView(model: model, columns: 1, appearance: appearance, style: Settings.shared.switcherStyle)) }
+        if hostingView == nil { hostingView = NSHostingView(rootView: SwitcherView(model: model, frames: [], appearance: appearance, style: Settings.shared.switcherStyle)) }
         panel.contentView = hostingView
         panel.setFrameOrigin(NSPoint(x: (screen?.frame.midX ?? 0) - 130, y: (screen?.frame.midY ?? 0) - 45))
         model.presented = false
@@ -892,11 +909,11 @@ final class WindowSwitcher {
         typealias M = SwitcherMetrics
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         let space = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 700)
-        let count = model.filtered.count
         let style = Settings.shared.switcherStyle
-        let layout = M.layout(count: count, in: space, style: style, search: model.searchMode)
+        let layout = M.layout(windows: model.filtered, in: space, style: style, search: model.searchMode)
+        cardFrames = layout.frames
         let appearance = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) ?? .aqua
-        hostingView?.rootView = SwitcherView(model: model, columns: layout.columns, appearance: appearance, style: style)
+        hostingView?.rootView = SwitcherView(model: model, frames: layout.frames, appearance: appearance, style: style)
         panel.setFrame(NSRect(x: space.midX - layout.size.width / 2, y: space.midY - layout.size.height / 2,
                               width: layout.size.width, height: layout.size.height), display: true)
     }
@@ -922,8 +939,20 @@ final class WindowSwitcher {
             let key = Int(event.keyCode)
             if key == kVK_Escape { self.close(commit: false); return nil }
             if key == kVK_Return || key == kVK_ANSI_KeypadEnter { self.close(commit: true); return nil }
-            let backwards = key == kVK_LeftArrow || key == kVK_UpArrow || (key == kVK_Tab && event.modifierFlags.contains(.shift))
-            if backwards || key == kVK_RightArrow || key == kVK_DownArrow || key == kVK_Tab {
+            if key == kVK_UpArrow || key == kVK_DownArrow {
+                // Rows differ in length: go to the card whose center is nearest in the adjacent row.
+                if Settings.shared.switcherStyle != .thumbnails || self.cardFrames.count != self.model.filtered.count {
+                    if let next = WindowSwitchLogic.step(self.model.selected, count: self.model.filtered.count, backwards: key == kVK_UpArrow) {
+                        self.model.selected = next
+                    }
+                } else if let next = PlacementAssistLayout.verticalNeighbor(frames: self.cardFrames, from: self.model.selected,
+                                                                           down: key == kVK_DownArrow) {
+                    self.model.selected = next
+                }
+                return nil
+            }
+            let backwards = key == kVK_LeftArrow || (key == kVK_Tab && event.modifierFlags.contains(.shift))
+            if backwards || key == kVK_RightArrow || key == kVK_Tab {
                 if let next = WindowSwitchLogic.step(self.model.selected, count: self.model.filtered.count, backwards: backwards) {
                     self.model.selected = next
                 }

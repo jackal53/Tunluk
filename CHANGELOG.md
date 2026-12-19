@@ -4,6 +4,7 @@
 
 - Ekran kenarında yapış: yavaş sürüklemede pencere iki ekran arasındaki kenarda duraklayıp yerleştirme sunar, hızlı sürükleme direkt geçer. Ayarlar'dan kapatılabilir.
 - Yerleştirme yardımcısında pencere seçim kartları artık pencerenin gerçek en-boy oranıyla, düzenli satırlar halinde diziliyor.
+- Pencere değiştirici (Command+Tab) kartları da pencerenin gerçek en-boy oranıyla, kırpmadan ve düzenli satırlar halinde gösteriliyor. Boyut ayarı satır yüksekliğini ölçekler.
 
 ## 0.7.6 — Küçük düzeltmeler
 

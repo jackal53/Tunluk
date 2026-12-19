@@ -224,4 +224,15 @@ public extension PlacementAssistLayout {
         }
         return frames
     }
+
+    /// Up/down: the card in the adjacent row whose horizontal center is closest to the current card's.
+    /// Nil when there is no row in that direction.
+    static func verticalNeighbor(frames: [CGRect], from current: Int, down: Bool) -> Int? {
+        guard frames.indices.contains(current) else { return nil }
+        let cur = frames[current]
+        let rowsY = frames.map(\.minY).filter { down ? $0 > cur.minY + 0.5 : $0 < cur.minY - 0.5 }
+        guard let targetY = down ? rowsY.min() : rowsY.max() else { return nil }
+        return frames.indices.filter { abs(frames[$0].minY - targetY) < 0.5 }
+            .min { abs(frames[$0].midX - cur.midX) < abs(frames[$1].midX - cur.midX) }
+    }
 }

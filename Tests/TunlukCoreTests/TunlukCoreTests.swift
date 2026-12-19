@@ -650,4 +650,16 @@ final class JustifiedRowsLayoutTests: XCTestCase {
         XCTAssertEqual(PlacementAssistLayout.clampedAspect(.nan), 1.6)
         XCTAssertTrue(lay(CGSize(width: 500, height: 500), []).isEmpty)
     }
+
+    func testVerticalNeighborPicksNearestCenterInAdjacentRow() {
+        let frames = [CGRect(x: 0, y: 0, width: 100, height: 50), CGRect(x: 110, y: 0, width: 300, height: 50),
+                      CGRect(x: 0, y: 60, width: 200, height: 50), CGRect(x: 210, y: 60, width: 200, height: 50),
+                      CGRect(x: 50, y: 120, width: 300, height: 50)]
+        XCTAssertEqual(PlacementAssistLayout.verticalNeighbor(frames: frames, from: 0, down: true), 2)
+        XCTAssertEqual(PlacementAssistLayout.verticalNeighbor(frames: frames, from: 1, down: true), 3)
+        XCTAssertEqual(PlacementAssistLayout.verticalNeighbor(frames: frames, from: 4, down: false), 2)
+        XCTAssertNil(PlacementAssistLayout.verticalNeighbor(frames: frames, from: 0, down: false))
+        XCTAssertNil(PlacementAssistLayout.verticalNeighbor(frames: frames, from: 4, down: true))
+        XCTAssertNil(PlacementAssistLayout.verticalNeighbor(frames: frames, from: 9, down: true))
+    }
 }
