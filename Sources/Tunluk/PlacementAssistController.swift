@@ -5,8 +5,15 @@ private final class AssistPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
     var key: ((UInt16, NSEvent.ModifierFlags) -> Bool)?
+    var emptyClick: (() -> Void)?
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown, key?(event.keyCode, event.modifierFlags) == true { return }
+        // A click on the panel's empty area (not a card, not the scroller) leaves this side empty.
+        if event.type == .leftMouseDown, let root = contentView?.superview ?? contentView {
+            var v = root.hitTest(root.convert(event.locationInWindow, from: nil))
+            while let x = v, !(x is WindowCard), !(x is NSScroller) { v = x.superview }
+            if v == nil { emptyClick?(); return }
+        }
         super.sendEvent(event)
     }
     override func keyDown(with event: NSEvent) {}   // unhandled keys: no system beep
@@ -281,6 +288,7 @@ final class PlacementAssistController {
             for card in grid.cards { card.thumbnail = previews.image(for: card.item.id) }
             panel.contentView = grid
             grid.choose = { [weak self, weak panel] in if let c = cellOf(panel) { self?.pick(item: $0, cell: c) } }
+            panel.emptyClick = { [weak self] in self?.dismiss() }
             panel.key = { [weak self, weak grid, weak panel] key, mods in
                 guard let self, let grid, let c = cellOf(panel) else { return false }
                 if !mods.intersection([.command, .control, .option]).isEmpty { return false }
@@ -332,6 +340,7 @@ final class PlacementAssistController {
             self.cells.remove(at: c)
             let gone = self.panels.remove(at: c)
             gone.key = nil
+            gone.emptyClick = nil
             gone.orderOut(nil)
             self.items.removeAll { $0.id == picked.id }
             guard !self.cells.isEmpty, !self.items.isEmpty else { self.dismiss(); return }
