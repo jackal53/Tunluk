@@ -540,11 +540,11 @@ final class DragController {
         // Once a shared-edge preview is showing on this display, moving along the
         // edge (half <-> corner) switches immediately instead of waiting again.
         let alreadyOnSharedEdge = current?.viaSharedEdge == true && current?.displayID == det?.displayID
-        // Sticky display edge: the barrier's own timing replaces the dwell. A shared-edge zone shows only
-        // while the cursor is held at the seam; a pass-through (fast, or after release) shows nothing.
-        if edgeTap.isActive, let det, det.viaSharedEdge {
+        // Sticky display edge: while the cursor is held at the seam the zone shows at once. Otherwise the
+        // normal 40 pt band + short dwell below still applies, so the preview also appears before the seam.
+        if edgeTap.isActive, barrierHeld, let det, det.viaSharedEdge {
             cancelDwell()
-            apply(barrierHeld ? det : nil)
+            apply(det)
             return
         }
         if let det, det.viaSharedEdge, det != current, !alreadyOnSharedEdge {
