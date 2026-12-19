@@ -126,9 +126,7 @@ final class WindowSwitcherPreviewCache {
         if box.width >= CGFloat(width) - 2 && box.height >= CGFloat(height) - 2 { return image }
         guard box.width > 16, box.height > 16 else { return nil }
         guard box.width * box.height < CGFloat(width * height) * 0.85 else { return image }
-        let originalRatio = CGFloat(width) / CGFloat(height)
-        let croppedRatio = box.width / box.height
-        guard abs(croppedRatio / originalRatio - 1) >= 0.15 else { return image }
+        // Crop even when the content keeps a similar shape (e.g. a video drawn in one corner of a full-screen window).
         return image.cropping(to: box) ?? image
     }
 
