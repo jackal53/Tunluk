@@ -250,7 +250,7 @@ final class PlacementAssistController {
                 !occupied.contains { Geometry.isNear($0.frame, cell.frame, tolerance: 4) }
             }
             // Apps that can open web pages count as browsers (no hard-coded list).
-            let browserBundles = Set(NSWorkspace.shared.urlsForApplications(toOpen: URL(string: "https://example.com")!)
+            let browserBundles = Set(NSWorkspace.shared.urlsForApplications(toOpen: URL(string: "https:")!)
                 .compactMap { Bundle(url: $0)?.bundleIdentifier })
             let browsers = Set(candidates.map(\.pid).filter {
                 browserBundles.contains(NSRunningApplication(processIdentifier: $0)?.bundleIdentifier ?? "")
