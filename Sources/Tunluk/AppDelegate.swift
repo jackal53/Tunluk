@@ -83,6 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        EdgeTap.restoreAssociation()   // never leave the cursor detached from the mouse
         keyboardTiling?.stop()
     }
 }

@@ -39,6 +39,9 @@ final class DragController {
     private var pendingDwell: Detection?
     private var dwellWork: DispatchWorkItem?
     private var lastPoint: CGPoint = .zero
+    /// Sticky display edge: tap exists only during a drag; `barrierHeld` is true while the cursor is held at a seam.
+    private let edgeTap = EdgeTap()
+    private var barrierHeld = false
     private var currentTarget: CGRect?
     /// Other windows' frames (front-to-back), fetched once per gesture for fill-remaining.
     private var neighborFrames: [CGRect]?
@@ -144,6 +147,7 @@ final class DragController {
     private func refreshDisplays(prune: Bool) {
         assist?.dismiss()
         displays = DisplayManager.displays()
+        stopEdgeBarrier()   // seams may have changed: fall back to the plain dwell for the rest of this drag
         // The geometry may have changed under a running drag: drop the old target so the next event recomputes it.
         currentTarget = nil
         if current != nil { apply(nil) }
@@ -380,6 +384,7 @@ final class DragController {
         // alone unless a snap actually commits.
         if atRelease { return }
         startWatchdog()
+        startEdgeBarrier()
         ax = AXWindow.find(pid: pid, at: cursor, matching: currentFrame)
         originalFrame = initialFrame
 
@@ -535,6 +540,13 @@ final class DragController {
         // Once a shared-edge preview is showing on this display, moving along the
         // edge (half <-> corner) switches immediately instead of waiting again.
         let alreadyOnSharedEdge = current?.viaSharedEdge == true && current?.displayID == det?.displayID
+        // Sticky display edge: the barrier's own timing replaces the dwell. A shared-edge zone shows only
+        // while the cursor is held at the seam; a pass-through (fast, or after release) shows nothing.
+        if edgeTap.isActive, let det, det.viaSharedEdge {
+            cancelDwell()
+            apply(barrierHeld ? det : nil)
+            return
+        }
         if let det, det.viaSharedEdge, det != current, !alreadyOnSharedEdge {
             if pendingDwell != det {
                 pendingDwell = det
@@ -553,7 +565,7 @@ final class DragController {
                     }
                 }
                 dwellWork = work
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
             }
             if current != nil { apply(nil) }
             return
@@ -578,7 +590,11 @@ final class DragController {
         }
     }
 
-    private func mouseUp(at p: CGPoint, time: TimeInterval) {
+    private func mouseUp(at pRaw: CGPoint, time: TimeInterval) {
+        // Released while the barrier holds: the preview shown is the held display's zone, so judge (and drop)
+        // at the hold point, never at wherever the mouse-up event reports.
+        var p = pRaw
+        if let hp = edgeTap.holdPoint { p = hp; barrierHeld = true }
         cancelDwell()
         var lateStart = false
         if settings.enabled, machine.phase == .potentialDrag,
@@ -771,6 +787,7 @@ final class DragController {
         machine.cancel()
         hideSnapBar(immediately: true)
         cancelDwell()
+        stopEdgeBarrier()
         endLinkedResize()
         stopWatchdog()
         restoreFix = nil
@@ -780,6 +797,23 @@ final class DragController {
         currentTarget = nil
         preview.hide(immediately: true)
         logger.info("gesture cancelled (Esc)")
+    }
+
+    private func startEdgeBarrier() {
+        guard settings.stickyDisplayEdge, displays.count > 1 else { return }
+        edgeTap.onChange = { [weak self] held, point in
+            guard let self, self.machine.isTracking else { return }
+            self.barrierHeld = held
+            self.lastPoint = point
+            self.update(at: point)
+        }
+        if edgeTap.start(displays: displays) { logger.info("edge barrier on") }
+    }
+
+    private func stopEdgeBarrier() {
+        edgeTap.stop()   // also re-associates the cursor with the mouse
+        EdgeTap.restoreAssociation()
+        barrierHeld = false
     }
 
     private func cancelDwell() {
@@ -820,6 +854,7 @@ final class DragController {
         stopWatchdog()
         hideSnapBar(immediately: true)
         cancelDwell()
+        stopEdgeBarrier()
         endLinkedResize()
         currentTarget = nil
         neighborFrames = nil

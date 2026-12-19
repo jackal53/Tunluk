@@ -2,6 +2,7 @@
 
 ## Yayınlanmamış
 
+- Ekran kenarında yapış: yavaş sürüklemede pencere iki ekran arasındaki kenarda duraklayıp yerleştirme sunar, hızlı sürükleme direkt geçer. Ayarlar'dan kapatılabilir.
 - Yerleştirme yardımcısında pencere seçim kartları artık pencerenin gerçek en-boy oranıyla, düzenli satırlar halinde diziliyor.
 
 ## 0.7.6 — Küçük düzeltmeler

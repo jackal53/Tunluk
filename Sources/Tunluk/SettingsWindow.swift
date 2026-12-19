@@ -90,6 +90,7 @@ final class SettingsViewModel: ObservableObject {
     @Published var snapAssistEnabled: Bool { didSet { if !refreshing && oldValue != snapAssistEnabled { s.snapAssistEnabled = snapAssistEnabled } } }
     @Published var keyboardTiling: Bool { didSet { if !refreshing && oldValue != keyboardTiling { s.keyboardTiling = keyboardTiling } } }
     @Published var fillRemaining: Bool { didSet { if !refreshing && oldValue != fillRemaining { s.fillRemaining = fillRemaining } } }
+    @Published var stickyDisplayEdge: Bool { didSet { if !refreshing && oldValue != stickyDisplayEdge { s.stickyDisplayEdge = stickyDisplayEdge } } }
     @Published var linkedResize: Bool { didSet { if !refreshing && oldValue != linkedResize { s.linkedResize = linkedResize } } }
     @Published var hapticEnabled: Bool { didSet { if !refreshing && oldValue != hapticEnabled { s.hapticEnabled = hapticEnabled } } }
     @Published var hapticPattern: Int { didSet { if !refreshing && oldValue != hapticPattern { s.hapticPattern = hapticPattern } } }
@@ -138,6 +139,7 @@ final class SettingsViewModel: ObservableObject {
         keyboardTiling = s.keyboardTiling
         snapBarEnabled = s.snapBarEnabled
         linkedResize = s.linkedResize
+        stickyDisplayEdge = s.stickyDisplayEdge
         hapticEnabled = s.hapticEnabled
         hapticPattern = s.hapticPattern
         switcherEnabled = s.switcherEnabled
@@ -182,6 +184,7 @@ final class SettingsViewModel: ObservableObject {
         if fillRemaining != s.fillRemaining { fillRemaining = s.fillRemaining }
         if keyboardTiling != s.keyboardTiling { keyboardTiling = s.keyboardTiling }
         if linkedResize != s.linkedResize { linkedResize = s.linkedResize }
+        if stickyDisplayEdge != s.stickyDisplayEdge { stickyDisplayEdge = s.stickyDisplayEdge }
         if hapticEnabled != s.hapticEnabled { hapticEnabled = s.hapticEnabled }
         if hapticPattern != s.hapticPattern { hapticPattern = s.hapticPattern }
         if switcherEnabled != s.switcherEnabled { switcherEnabled = s.switcherEnabled }
@@ -764,6 +767,9 @@ struct SettingsView: View {
             Text(L("macOS Fn+Control+arrow shortcuts use Tunluk's gap.", "macOS'un Fn+Control+ok kısayolları Tunluk'un boşluk ayarıyla yerleşir."))
                 .font(BrandFont.text(10)).foregroundColor(.secondary)
             Toggle(L("Resize adjacent windows together", "Yan yana pencereleri birlikte boyutlandır"), isOn: $vm.linkedResize)
+            Toggle(L("Sticky display edges", "Ekran kenarında yapış"), isOn: $vm.stickyDisplayEdge)
+            Text(L("Slow drags pause at the edge between displays to offer snapping; fast drags pass through.", "Yavaş sürüklemede ekranlar arası kenarda durup yerleştirme sunar; hızlıda direkt geçer."))
+                .font(BrandFont.text(10)).foregroundColor(.secondary)
             Toggle(L("Bottom edge → thirds", "Alt kenar → üçte birler"), isOn: $vm.bottomEdgeSnaps)
 
             VStack(alignment: .leading, spacing: 4) {

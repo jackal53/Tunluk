@@ -244,6 +244,11 @@ final class Settings {
         get { value("linkedResize", true) }
         set { d.set(newValue, forKey: "linkedResize") }
     }
+    /// Sticky display edge (beta): slow drags pause at the seam between displays; fast drags pass through.
+    var stickyDisplayEdge: Bool {
+        get { value("stickyDisplayEdge", true) }
+        set { d.set(newValue, forKey: "stickyDisplayEdge") }
+    }
     var snapBarEnabled: Bool {
         get { value("snapBarEnabled", true) }
         set { d.set(newValue, forKey: "snapBarEnabled") }
@@ -271,7 +276,7 @@ final class Settings {
         var c = EdgeConfig()
         c.triggerDistance = CGFloat(triggerDistance)
         c.releaseDistance = CGFloat(triggerDistance) + 15
-        c.sharedEdgeMargin = min(30, CGFloat(triggerDistance))
+        c.sharedEdgeMargin = 40   // wide band so the preview reliably shows at a seam
         c.sharedEdgeRelease = c.sharedEdgeMargin + 15
         c.adaptive = adaptive
         c.bottomEdgeSnaps = bottomEdgeSnaps
