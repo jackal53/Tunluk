@@ -85,6 +85,7 @@ final class SettingsViewModel: ObservableObject {
     @Published var middleScrollEnabled: Bool { didSet { if !refreshing && oldValue != middleScrollEnabled { s.middleScrollEnabled = middleScrollEnabled } } }
     @Published var middleScrollSpeed: Double { didSet { if !refreshing && oldValue != middleScrollSpeed { s.middleScrollSpeed = middleScrollSpeed } } }
     @Published var middleScrollApps: [String] { didSet { if !refreshing && oldValue != middleScrollApps { s.middleScrollApps = middleScrollApps } } }
+    @Published var middleScrollNeverApps: [String] { didSet { if !refreshing && oldValue != middleScrollNeverApps { s.middleScrollNeverApps = middleScrollNeverApps } } }
     @Published var excluded: [String] { didSet { if !refreshing && oldValue != excluded { s.excludedBundleIDs = excluded } } }
     @Published var snapBarEnabled: Bool { didSet { if !refreshing && oldValue != snapBarEnabled { s.snapBarEnabled = snapBarEnabled } } }
     @Published var snapAssistEnabled: Bool { didSet { if !refreshing && oldValue != snapAssistEnabled { s.snapAssistEnabled = snapAssistEnabled } } }
@@ -133,6 +134,7 @@ final class SettingsViewModel: ObservableObject {
         middleScrollEnabled = s.middleScrollEnabled
         middleScrollSpeed = s.middleScrollSpeed
         middleScrollApps = s.middleScrollApps
+        middleScrollNeverApps = s.middleScrollNeverApps
         excluded = s.excludedBundleIDs
         snapAssistEnabled = s.snapAssistEnabled
         fillRemaining = s.fillRemaining
@@ -178,6 +180,7 @@ final class SettingsViewModel: ObservableObject {
         if middleScrollEnabled != s.middleScrollEnabled { middleScrollEnabled = s.middleScrollEnabled }
         if middleScrollSpeed != s.middleScrollSpeed { middleScrollSpeed = s.middleScrollSpeed }
         if middleScrollApps != s.middleScrollApps { middleScrollApps = s.middleScrollApps }
+        if middleScrollNeverApps != s.middleScrollNeverApps { middleScrollNeverApps = s.middleScrollNeverApps }
         if excluded != s.excludedBundleIDs { excluded = s.excludedBundleIDs }
         if snapBarEnabled != s.snapBarEnabled { snapBarEnabled = s.snapBarEnabled }
         if snapAssistEnabled != s.snapAssistEnabled { snapAssistEnabled = s.snapAssistEnabled }
@@ -276,7 +279,7 @@ final class SettingsViewModel: ObservableObject {
         if !excluded.contains(id) { excluded.append(id) }
     }
 
-    func addScrollApp() {
+    func addScrollApp(never: Bool = false) {
         let panel = NSOpenPanel()
         panel.title = L("Choose an app to scroll in", "Kaydırma yapılacak uygulamayı seç")
         panel.prompt = L("Add", "Ekle")
@@ -285,7 +288,13 @@ final class SettingsViewModel: ObservableObject {
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url,
               let id = Bundle(url: url)?.bundleIdentifier else { return }
-        if !middleScrollApps.contains(id) { middleScrollApps.append(id) }
+        if never {
+            middleScrollApps.removeAll { $0 == id }
+            if !middleScrollNeverApps.contains(id) { middleScrollNeverApps.append(id) }
+        } else {
+            middleScrollNeverApps.removeAll { $0 == id }
+            if !middleScrollApps.contains(id) { middleScrollApps.append(id) }
+        }
     }
 
     func remove(_ id: String) {
@@ -652,6 +661,22 @@ struct SettingsView: View {
         }
     }
 
+    @ViewBuilder
+    private func scrollAppList(_ title: String, _ list: ReferenceWritableKeyPath<SettingsViewModel, [String]>, never: Bool) -> some View {
+        Text(title).font(BrandFont.text(11)).foregroundColor(.secondary)
+        ForEach(vm[keyPath: list], id: \.self) { id in
+            HStack {
+                Text(SettingsViewModel.displayName(for: id))
+                Spacer()
+                Button { vm[keyPath: list].removeAll { $0 == id } } label: { Image(systemName: "minus.circle") }
+                    .buttonStyle(.borderless)
+                    .help(L("Remove from list", "Listeden kaldır"))
+                    .accessibilityLabel(L("Remove \(SettingsViewModel.displayName(for: id))", "\(SettingsViewModel.displayName(for: id)) uygulamasını kaldır"))
+            }
+        }
+        Button(L("Add App…", "Uygulama ekle…")) { vm.addScrollApp(never: never) }
+    }
+
     /// Small secondary text, left-aligned and wrapping (Form footers default to trailing).
     private func note(_ text: String) -> some View {
         Text(text)
@@ -679,25 +704,16 @@ struct SettingsView: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Toggle(L("Middle-button scrolling (Beta)", "Orta tuşla kaydırma (Beta)"), isOn: $vm.middleScrollEnabled)
-                note(L("In web browsers and the apps you add below: hold the middle button and move the mouse to scroll. A plain click still works; games and other apps are not touched.",
-                       "Tarayıcılarda ve aşağıya eklediğin uygulamalarda: orta tuşu basılı tutup fareyi oynatınca sayfa kayar. Normal tık aynen çalışır; oyunlara ve diğer uygulamalara dokunulmaz."))
+                note(L("Hold the middle button and move the mouse to scroll, in any app where the pointer is over scrollable content. A plain click still works; games and design apps are skipped automatically.",
+                       "Orta tuşu basılı tutup fareyi oynatınca, işaretçi kaydırılabilir içerikteyken sayfa kayar. Normal tık aynen çalışır; oyunlar ve tasarım uygulamaları otomatik atlanır."))
                 if vm.middleScrollEnabled {
                     HStack(spacing: 10) {
                         Text(L("Scroll speed", "Kaydırma hızı"))
                         Slider(value: $vm.middleScrollSpeed, in: 0.25...3)
                         Text(String(format: "%.2f×", vm.middleScrollSpeed)).monospacedDigit().foregroundColor(.secondary)
                     }
-                    ForEach(vm.middleScrollApps, id: \.self) { id in
-                        HStack {
-                            Text(SettingsViewModel.displayName(for: id))
-                            Spacer()
-                            Button { vm.middleScrollApps.removeAll { $0 == id } } label: { Image(systemName: "minus.circle") }
-                                .buttonStyle(.borderless)
-                                .help(L("Remove from list", "Listeden kaldır"))
-                                .accessibilityLabel(L("Remove \(SettingsViewModel.displayName(for: id))", "\(SettingsViewModel.displayName(for: id)) uygulamasını kaldır"))
-                        }
-                    }
-                    Button(L("Add App…", "Uygulama ekle…")) { vm.addScrollApp() }
+                    scrollAppList(L("Always on in", "Her zaman açık"), \.middleScrollApps, never: false)
+                    scrollAppList(L("Never in", "Asla"), \.middleScrollNeverApps, never: true)
                 }
             }
             .disabled(!vm.enabled)

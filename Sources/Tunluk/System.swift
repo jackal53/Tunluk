@@ -254,7 +254,7 @@ final class Settings {
         set { d.set(newValue, forKey: "snapBarEnabled") }
     }
     var middleScrollEnabled: Bool {
-        get { value("middleScrollEnabled", false) }
+        get { value("middleScrollEnabled", true) }
         set { d.set(newValue, forKey: "middleScrollEnabled") }
     }
     /// Multiplier for middle-button scrolling speed.
@@ -262,10 +262,15 @@ final class Settings {
         get { min(max(value("middleScrollSpeed", 1.0), 0.25), 3) }
         set { d.set(newValue, forKey: "middleScrollSpeed") }
     }
-    /// Apps, besides web browsers, where middle-button scrolling works. Chosen by the user.
+    /// Apps where middle-button scrolling is always on, skipping the built-in deny checks. Chosen by the user.
     var middleScrollApps: [String] {
         get { value("middleScrollApps", [String]()) }
         set { d.set(newValue, forKey: "middleScrollApps") }
+    }
+    /// Apps where middle-button scrolling never runs. Chosen by the user.
+    var middleScrollNeverApps: [String] {
+        get { value("middleScrollNeverApps", [String]()) }
+        set { d.set(newValue, forKey: "middleScrollNeverApps") }
     }
     var excludedBundleIDs: [String] {
         get { value("excludedBundleIDs", [String]()) }

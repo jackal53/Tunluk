@@ -2,6 +2,7 @@
 
 ## Yayınlanmamış
 
+- Orta tuşla kaydırma artık varsayılan olarak her uygulamada, işaretçi kaydırılabilir içerikteyken çalışır (tarayıcıyla sınırlı değil). Oyunlar, tasarım/3B/video uygulamaları, tam ekran pencereler ve düğme/araç çubuğu üzerindeki tıklamalar otomatik atlanır. Ayarlar'da "Her zaman açık" ve "Asla" listeleri var.
 - Ekran kenarında yapış: yavaş sürüklemede pencere iki ekran arasındaki kenarda duraklayıp yerleştirme sunar, hızlı sürükleme direkt geçer. Ayarlar'dan kapatılabilir.
 - Yerleştirme yardımcısında pencere seçim kartları artık pencerenin gerçek en-boy oranıyla, düzenli satırlar halinde diziliyor.
 - Pencere değiştirici (Command+Tab) kartları da pencerenin gerçek en-boy oranıyla, kırpmadan ve düzenli satırlar halinde gösteriliyor. Boyut ayarı satır yüksekliğini ölçekler.

@@ -663,3 +663,48 @@ final class JustifiedRowsLayoutTests: XCTestCase {
         XCTAssertNil(PlacementAssistLayout.verticalNeighbor(frames: frames, from: 9, down: true))
     }
 }
+
+
+final class MiddleScrollPolicyTests: XCTestCase {
+    typealias P = MiddleScrollPolicy
+    func testBundleDeny() {
+        for id in ["org.blenderfoundation.blender", "com.figma.Desktop", "com.adobe.Photoshop", "com.adobe.illustrator",
+                   "com.unity3d.UnityEditor5.x", "com.valvesoftware.steam", "com.apple.FinalCut", "com.blackmagic-design.DaVinciResolve"] {
+            XCTAssertTrue(P.isDeniedBundle(id))
+        }
+        for id in ["com.apple.Safari", "com.apple.dt.Xcode", "com.adobe.Reader", "com.apple.logic10", "com.tinyspeck.slackmacgap"] {
+            XCTAssertFalse(P.isDeniedBundle(id))
+        }
+    }
+    func testCategories() {
+        XCTAssertTrue(P.isDeniedCategory("public.app-category.games"))
+        XCTAssertTrue(P.isDeniedCategory("public.app-category.action-games"))
+        XCTAssertTrue(P.isDeniedCategory("public.app-category.graphics-design"))
+        XCTAssertTrue(P.isDeniedCategory("public.app-category.video"))
+        XCTAssertFalse(P.isDeniedCategory("public.app-category.productivity"))
+        XCTAssertFalse(P.isDeniedCategory(nil))
+    }
+    func testFullScreenAndUserLists() {
+        let d = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        XCTAssertTrue(P.coversDisplay(window: d, display: d))
+        XCTAssertFalse(P.coversDisplay(window: CGRect(x: 0, y: 25, width: 1920, height: 1055), display: d))
+        XCTAssertTrue(P.isHardDenied(bundleID: "x.y", category: nil, coversDisplay: true, isBrowser: false))
+        XCTAssertFalse(P.isHardDenied(bundleID: "com.apple.Safari", category: nil, coversDisplay: true, isBrowser: true))
+        XCTAssertEqual(P.userVerdict(bundleID: "a", always: ["a"], never: ["a"]), .deny)
+        XCTAssertEqual(P.userVerdict(bundleID: "a", always: ["a"], never: []), .allow)
+        XCTAssertNil(P.userVerdict(bundleID: "a", always: [], never: []))
+    }
+    func testAXVerdict() {
+        typealias N = P.AXNode
+        XCTAssertEqual(P.axVerdict(chain: [], complete: false), .allow)
+        XCTAssertEqual(P.axVerdict(chain: [N(role: "AXButton"), N(role: "AXWebArea"), N(role: "AXWindow")], complete: true), .allow)
+        XCTAssertEqual(P.axVerdict(chain: [N(role: "AXStaticText"), N(role: "AXScrollArea"), N(role: "AXWindow")], complete: true), .allow)
+        XCTAssertEqual(P.axVerdict(chain: [N(role: "AXButton"), N(role: "AXToolbar"), N(role: "AXWindow")], complete: true), .deny)
+        XCTAssertEqual(P.axVerdict(chain: [N(role: "AXSlider"), N(role: "AXGroup")], complete: false), .deny)
+        XCTAssertEqual(P.axVerdict(chain: [N(role: "AXRadioButton", subrole: "AXTabButton"), N(role: "AXTabGroup")], complete: false), .deny)
+        XCTAssertEqual(P.axVerdict(chain: [N(role: "AXGroup"), N(role: "AXGroup"), N(role: "AXWindow")], complete: true), .deny)
+        // Incomplete tree (Electron, timeout): never deny a bare group.
+        XCTAssertEqual(P.axVerdict(chain: [N(role: "AXGroup"), N(role: "AXGroup")], complete: false), .allow)
+        XCTAssertEqual(P.axVerdict(chain: [N(role: "AXStaticText"), N(role: "AXGroup"), N(role: "AXWindow")], complete: true), .allow)
+    }
+}

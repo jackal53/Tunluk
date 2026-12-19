@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import TunlukCore
 
 /// Beta: hold the middle button and move to scroll. A press without movement stays an ordinary middle click.
@@ -111,7 +112,7 @@ final class MiddleScrollController {
             stop()
             swallowRelease = false
             guard isAllowed(at: event.location) else {
-                logger.info("middle scroll passed through: not the frontmost window of a browser or chosen app")
+                logger.info("middle scroll passed through: denied by lists, built-in deny or accessibility check")
                 return false
             }
             swallowRelease = true
@@ -142,22 +143,80 @@ final class MiddleScrollController {
         }
     }
 
-    /// Only the frontmost web browser or a chosen app scrolls; games and everything else get the button untouched.
+    /// Allowed by default. Order: frontmost-window checks, user lists, built-in deny (cached per app), light AX veto.
     private func isAllowed(at point: CGPoint) -> Bool {
         guard let app = NSWorkspace.shared.frontmostApplication, let id = app.bundleIdentifier,
               !settings.excludedBundleIDs.contains(id),
-              settings.middleScrollApps.contains(id) || isBrowser(id),
               let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
                 as? [[String: Any]] else { return false }
+        var frame: CGRect?
         for window in windows where window[kCGWindowLayer as String] as? Int == 0 {
             guard let raw = window[kCGWindowBounds as String] as? NSDictionary,
                   let bounds = CGRect(dictionaryRepresentation: raw), bounds.contains(point) else { continue }
-            return window[kCGWindowOwnerPID as String] as? pid_t == app.processIdentifier
+            guard window[kCGWindowOwnerPID as String] as? pid_t == app.processIdentifier else { return false }
+            frame = bounds
+            break
         }
-        return false
+        guard let frame else { return false }
+        switch MiddleScrollPolicy.userVerdict(bundleID: id, always: settings.middleScrollApps, never: settings.middleScrollNeverApps) {
+        case .allow: return true
+        case .deny: return false
+        case nil: break
+        }
+        let browser = isBrowser(id)
+        if MiddleScrollPolicy.isHardDenied(bundleID: id, category: category(of: app), coversDisplay: coversDisplay(frame, at: point), isBrowser: browser) {
+            return false
+        }
+        return axAllows(at: point, pid: app.processIdentifier)
     }
 
     private var browserCache: [String: Bool] = [:]
+    private var categoryCache: [String: String] = [:]
+
+    private func category(of app: NSRunningApplication) -> String? {
+        guard let id = app.bundleIdentifier else { return nil }
+        if let cached = categoryCache[id] { return cached.isEmpty ? nil : cached }
+        let value = app.bundleURL.flatMap { Bundle(url: $0)?.object(forInfoDictionaryKey: "LSApplicationCategoryType") as? String }
+        categoryCache[id] = value ?? ""
+        return value
+    }
+
+    private func coversDisplay(_ frame: CGRect, at point: CGPoint) -> Bool {
+        var count: UInt32 = 0
+        var display = CGDirectDisplayID()
+        guard CGGetDisplaysWithPoint(point, 1, &display, &count) == .success, count > 0 else { return false }
+        return MiddleScrollPolicy.coversDisplay(window: frame, display: CGDisplayBounds(display))
+    }
+
+    /// Negative-only check: any error, timeout or missing tree allows. Runs at middle-down, capped at about 50 ms.
+    private func axAllows(at point: CGPoint, pid: pid_t) -> Bool {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.05)
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &hit) == .success, var element = hit else { return true }
+        AXUIElementSetMessagingTimeout(element, 0.05)
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.05
+        var chain: [MiddleScrollPolicy.AXNode] = []
+        var complete = false
+        for _ in 0..<10 {
+            guard ProcessInfo.processInfo.systemUptime < deadline,
+                  let role = axString(element, kAXRoleAttribute) else { return true }
+            chain.append(.init(role: role, subrole: axString(element, kAXSubroleAttribute) ?? ""))
+            if role == "AXWindow" || role == "AXApplication" { complete = true; break }
+            var parent: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, kAXParentAttribute as CFString, &parent) == .success,
+                  let parent, CFGetTypeID(parent) == AXUIElementGetTypeID() else { break }
+            element = parent as! AXUIElement
+            AXUIElementSetMessagingTimeout(element, 0.05)
+        }
+        return MiddleScrollPolicy.axVerdict(chain: chain, complete: complete) == .allow
+    }
+
+    private func axString(_ element: AXUIElement, _ attribute: String) -> String? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return nil }
+        return value as? String
+    }
 
     private func isBrowser(_ id: String) -> Bool {
         if let cached = browserCache[id] { return cached }
