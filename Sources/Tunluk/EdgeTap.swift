@@ -37,9 +37,27 @@ final class EdgeTap {
 
     /// Idempotent. Always safe to call; guarantees the cursor follows the mouse again.
     static func restoreAssociation() {
+        restoreSuppression()
         guard detached else { return }
         detached = false
         CGAssociateMouseAndMouseCursorPosition(1)
+    }
+
+    /// A cursor warp makes macOS ignore local mouse events for ~0.25 s, felt as a small stall at the seam.
+    /// While the tap runs the interval is 0; the previous value comes back on stop / quit.
+    private static let eventSource = CGEventSource(stateID: .combinedSessionState)
+    private static var savedSuppression: CFTimeInterval?
+
+    private static func zeroSuppression() {
+        guard savedSuppression == nil, let src = eventSource else { return }
+        savedSuppression = src.localEventsSuppressionInterval
+        src.localEventsSuppressionInterval = 0
+    }
+
+    static func restoreSuppression() {
+        guard let saved = savedSuppression else { return }
+        eventSource?.localEventsSuppressionInterval = saved
+        savedSuppression = nil
     }
 
     private func setDetached(_ on: Bool) {
@@ -100,6 +118,7 @@ final class EdgeTap {
         CGEvent.tapEnable(tap: created, enable: true)
         port = created
         source = loop
+        Self.zeroSuppression()
         return true
     }
 
@@ -112,6 +131,7 @@ final class EdgeTap {
         holdPoint = nil
         wasHolding = false
         setDetached(false)
+        Self.restoreSuppression()
     }
 
     deinit { stop() }   // the tap holds an unretained pointer to self
