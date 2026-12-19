@@ -732,21 +732,34 @@ final class DragController {
         persistStore()
         logger.info("snapped win=\(id) zone=\(zone.rawValue, privacy: .public) target=\(target.debugDescription, privacy: .private) got=\(achieved.debugDescription, privacy: .private)")
 
-        // Some apps apply geometry lazily; verify once more shortly after.
+        // Some apps apply geometry lazily (e.g. a maximized browser moved to another display re-maximizes
+        // itself there a moment later). Verify twice; if the window drifted, set the whole frame again.
+        scheduleVerification(win, id: id, target: target, zone: zone, display: display,
+                             original: original, expected: achieved, delays: [0.12, 0.35])
+        return achieved
+    }
+
+    private func scheduleVerification(_ win: AXWindow, id: CGWindowID, target: CGRect, zone: SnapZone,
+                                      display: DisplayInfo, original: CGRect, expected: CGRect, delays: [TimeInterval]) {
+        guard let delay = delays.first else { return }
+        let ownerPID = win.pid
         let verification = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.pendingVerifications.removeValue(forKey: id)
-            guard let f = win.frame else { return }
-            if !Geometry.isNear(f, achieved, tolerance: 2) {
-                let fixed = self.fixUp(win, target: target, zone: zone, visible: display.visibleFrame)
-                self.store.recordSnap(windowID: id, SnapRecord(originalFrame: original, snappedFrame: fixed,
+            guard !self.machine.isTracking, let f = win.frame else { return }   // user grabbed it again: leave it
+            var now = expected
+            if !Geometry.isNear(f, expected, tolerance: 2) {
+                win.setFrame(target)
+                now = self.fixUp(win, target: target, zone: zone, visible: display.visibleFrame)
+                self.store.recordSnap(windowID: id, SnapRecord(originalFrame: original, snappedFrame: now,
                                                               zone: zone, displayID: display.id, ownerPID: ownerPID))
                 self.persistStore()
             }
+            self.scheduleVerification(win, id: id, target: target, zone: zone, display: display,
+                                      original: original, expected: now, delays: Array(delays.dropFirst()))
         }
         pendingVerifications[id] = verification
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: verification)
-        return achieved
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: verification)
     }
 
     /// Handles windows with a minimum size or fixed size: keep them attached
