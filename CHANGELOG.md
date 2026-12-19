@@ -1,11 +1,12 @@
 # Changelog
 
-## Yayınlanmamış
+## 0.7.7 — Akıcı geçişler
 
-- Orta tuşla kaydırma artık varsayılan olarak her uygulamada, işaretçi kaydırılabilir içerikteyken çalışır (tarayıcıyla sınırlı değil). Oyunlar, tasarım/3B/video uygulamaları, tam ekran pencereler ve düğme/araç çubuğu üzerindeki tıklamalar otomatik atlanır. Ayarlar'da "Her zaman açık" ve "Asla" listeleri var.
-- Ekran kenarında yapış: yavaş sürüklemede pencere iki ekran arasındaki kenarda duraklayıp yerleştirme sunar, hızlı sürükleme direkt geçer. Ayarlar'dan kapatılabilir.
-- Yerleştirme yardımcısında pencere seçim kartları artık pencerenin gerçek en-boy oranıyla, düzenli satırlar halinde diziliyor.
-- Pencere değiştirici (Command+Tab) kartları da pencerenin gerçek en-boy oranıyla, kırpmadan ve düzenli satırlar halinde gösteriliyor. Boyut ayarı satır yüksekliğini ölçekler.
+- Orta tuşla kaydırma artık varsayılan olarak her uygulamada, işaretçi kaydırılabilir içerikteyken çalışır. Oyunlar, tasarım/3B/video uygulamaları, tam ekran pencereler ve düğme/araç çubuğu üzerindeki tıklamalar otomatik atlanır. Ayarlar'da "Her zaman açık" ve "Asla" listeleri var.
+- Pencere değiştirici (Command+Tab) ve yerleştirme yardımcısı pencereleri gerçek en-boy oranıyla, düzenli satırlar halinde gösteriyor; tam ekran video önizlemeleri düzgün.
+- Yerleştirme yardımcısında tarayıcılar önce, sonra en son kullanılanlar; boş alana tıklayınca o taraf boş kalır.
+- Başka ekrandan büyütülmüş pencere (ör. tarayıcı) seçilince doğru boyuta yerleşiyor.
+- İki ekranın ortak kenarında önizleme 40 pt bantta çıkıyor. İsteğe bağlı "Ekran kenarında yapış" Ayarlar'da (varsayılan kapalı).
 
 ## 0.7.6 — Küçük düzeltmeler
 
