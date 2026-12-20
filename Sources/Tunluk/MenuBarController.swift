@@ -108,7 +108,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let style = NSMutableParagraphStyle()
         style.alignment = .center
         let credits = NSAttributedString(
-            string: L("Made by JK.\nDrag to snap.", "JK tarafından yapıldı.\nSürükleyerek yerleştir."),
+            string: L("Made by Ali K.\nDrag to snap.", "Ali K. tarafından yapıldı.\nSürükleyerek yerleştir."),
             attributes: [.font: BrandFont.nativeText(NSFont.smallSystemFontSize),
                          .foregroundColor: NSColor.secondaryLabelColor,
                          .paragraphStyle: style])

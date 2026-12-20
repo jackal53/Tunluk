@@ -1,5 +1,9 @@
 # Changelog
 
+## Yayınlanmamış
+
+- Ayarlar penceresi yeniden tasarlandı: gruplu kartlar, her ayarın altında kendi açıklaması, yerleştirme sayfası bölümlere ayrıldı. Orta tuşla kaydırma kendi sayfasına taşındı; "Sürükleyerek yerleştirme" ana anahtarı Yerleştirme sayfasında. Pencere Değiştirici'de boyut için etiketli seçici ve "İzinler" kartı, "Görünüm" sayfası "macOS Sistemi" oldu, Kaldır düğmesi "Tehlikeli bölge" kartında.
+
 ## 0.7.7 — Akıcı geçişler
 
 - Orta tuşla kaydırma artık varsayılan olarak her uygulamada, işaretçi kaydırılabilir içerikteyken çalışır. Oyunlar, tasarım/3B/video uygulamaları, tam ekran pencereler ve düğme/araç çubuğu üzerindeki tıklamalar otomatik atlanır. Ayarlar'da "Her zaman açık" ve "Asla" listeleri var.

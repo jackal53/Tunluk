@@ -17,7 +17,7 @@ final class SettingsWindowController {
             w.title = L("Tunluk Settings", "Tunluk Ayarları")
             w.styleMask = [.titled, .closable, .miniaturizable]
             w.isReleasedWhenClosed = false
-            w.setContentSize(NSSize(width: 720, height: 520))
+            w.setContentSize(NSSize(width: 744, height: 520))
             w.center()
             NotificationCenter.default.addObserver(forName: .appLanguageChanged, object: nil, queue: .main) { [weak w] _ in
                 w?.title = L("Tunluk Settings", "Tunluk Ayarları")
@@ -35,29 +35,42 @@ extension SettingsWindowController {
         let folder = URL(fileURLWithPath: directory, isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            for page in SettingsPage.allCases {
-                let hosting = NSHostingView(rootView: SettingsView(initialPage: page, contentHeight: 1100))
+            for (index, page) in ([SettingsPage.allCases[0]] + SettingsPage.allCases).enumerated() {
+                // The first pass is a warm-up: AppKit's very first SwiftUI draw comes out blank.
+                let hosting = NSHostingView(rootView: SettingsView(initialPage: page, contentHeight: 1600))
                 // Taller than the real window and not clamped to the screen, so the whole page can be checked.
-                let frame = NSRect(x: 0, y: 0, width: 720, height: 1100)
+                let frame = NSRect(x: 0, y: 0, width: 744, height: 1600)
                 let window = NSWindow(contentRect: frame, styleMask: [.borderless],
                                       backing: .buffered, defer: false)
                 window.appearance = NSAppearance(named: .darkAqua)
                 window.contentView = hosting
                 hosting.frame = frame
-                RunLoop.current.run(until: Date().addingTimeInterval(0.1))
-                hosting.layoutSubtreeIfNeeded()
+                for _ in 0..<8 {
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+                    hosting.layoutSubtreeIfNeeded()
+                }
+                // Pages size to their content: shrink the host to that height, then render it.
+                let fitted = NSRect(x: 0, y: 0, width: 744, height: min(hosting.fittingSize.height, frame.height))
+                window.setContentSize(fitted.size)
+                hosting.frame = fitted
+                for _ in 0..<3 {
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+                    hosting.layoutSubtreeIfNeeded()
+                }
                 hosting.displayIfNeeded()
-                guard let bitmap = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else {
+                let used = hosting.bounds
+                guard let bitmap = hosting.bitmapImageRepForCachingDisplay(in: used) else {
                     print("settings render failed: \(page.title)")
                     window.orderOut(nil)
                     continue
                 }
-                hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
+                hosting.cacheDisplay(in: used, to: bitmap)
                 guard let data = bitmap.representation(using: .png, properties: [:]) else {
                     print("settings PNG failed: \(page.title)")
                     window.orderOut(nil)
                     continue
                 }
+                if index == 0 { window.orderOut(nil); continue }
                 let url = folder.appendingPathComponent("settings-\(page.rawValue + 1)-\(page.fileName).png")
                 try data.write(to: url, options: .atomic)
                 print("settings render written: \(url.path)")
@@ -318,7 +331,7 @@ final class SettingsViewModel: ObservableObject {
 // MARK: - View
 
 enum SettingsPage: Int, CaseIterable, Identifiable {
-    case general, snap, switcher, appearance, excluded, about
+    case general, snap, middleScroll, switcher, system, excluded, about
 
     var id: Int { rawValue }
 
@@ -326,21 +339,35 @@ enum SettingsPage: Int, CaseIterable, Identifiable {
         switch self {
         case .general: return L("General", "Genel")
         case .snap: return L("Snapping", "Yerleştirme")
+        case .middleScroll: return L("Middle-button scrolling", "Orta tuşla kaydırma")
         case .switcher: return L("Window Switcher", "Pencere Değiştirici")
-        case .appearance: return L("Appearance", "Görünüm")
+        case .system: return L("macOS System", "macOS Sistemi")
         case .excluded: return L("Excluded Apps", "Hariç Uygulamalar")
         case .about: return L("About", "Hakkında")
         }
     }
 
+    var intro: String {
+        switch self {
+        case .general: return L("Language, startup and the permissions Tunluk needs.", "Dil, açılış ve Tunluk’un ihtiyaç duyduğu izinler.")
+        case .snap: return L("Drag a window to a screen edge and it snaps into place.", "Pencereyi ekran kenarına sürükle, yerine otursun.")
+        case .middleScroll: return L("Scroll by holding the middle mouse button and moving the mouse.", "Orta fare tuşunu basılı tutup fareyi oynatarak kaydır.")
+        case .switcher: return L("Switch between individual windows, not just apps.", "Yalnızca uygulamalar arasında değil, tek tek pencereler arasında geç.")
+        case .system: return L("Settings for macOS’s own window tiling and corners.", "macOS’in kendi pencere döşemesi ve köşe ayarları.")
+        case .excluded: return L("Apps that Tunluk leaves alone.", "Tunluk’un dokunmadığı uygulamalar.")
+        case .about: return L("Version, credits and uninstall.", "Sürüm, bilgiler ve kaldırma.")
+        }
+    }
+
     var symbol: String {
         switch self {
-        case .general: return "gearshape.fill"
-        case .snap: return "rectangle.3.group.fill"
-        case .switcher: return "square.on.square.fill"
-        case .appearance: return "paintbrush.fill"
-        case .excluded: return "app.badge.fill"
-        case .about: return "info.circle.fill"
+        case .general: return "gearshape"
+        case .snap: return "rectangle.3.group"
+        case .middleScroll: return "computermouse"
+        case .switcher: return "square.on.square"
+        case .system: return "macwindow"
+        case .excluded: return "app.badge"
+        case .about: return "info.circle"
         }
     }
 
@@ -348,8 +375,9 @@ enum SettingsPage: Int, CaseIterable, Identifiable {
         switch self {
         case .general: return "genel"
         case .snap: return "yerlestirme"
+        case .middleScroll: return "orta-tus-kaydirma"
         case .switcher: return "pencere-degistirici"
-        case .appearance: return "gorunum"
+        case .system: return "macos-sistemi"
         case .excluded: return "haric-uygulamalar"
         case .about: return "hakkinda"
         }
@@ -358,8 +386,15 @@ enum SettingsPage: Int, CaseIterable, Identifiable {
 
 private final class SettingsNavigation: ObservableObject {
     @Published var selection: SettingsPage
+    @Published var pageHeight: CGFloat = 0
+    @Published var advancedOpen = false
 
     init(selection: SettingsPage) { self.selection = selection }
+}
+
+private struct ContentHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
 struct SettingsView: View {
@@ -368,12 +403,18 @@ struct SettingsView: View {
     @StateObject private var navigation: SettingsNavigation
     @FocusState private var focusedPage: SettingsPage?
 
-    /// 520 in the real window; the dev-only renderer passes a taller value to show whole pages.
-    private let contentHeight: CGFloat
+    /// Upper bound for the window height: pages size to their content up to this, then scroll.
+    private let maxHeight: CGFloat
+    private let headerHeight: CGFloat = 84
+    private let minHeight: CGFloat = 420
 
-    init(initialPage: SettingsPage = .general, contentHeight: CGFloat = 520) {
-        self.contentHeight = contentHeight
+    init(initialPage: SettingsPage = .general, contentHeight: CGFloat = 640) {
+        self.maxHeight = contentHeight
         _navigation = StateObject(wrappedValue: SettingsNavigation(selection: initialPage))
+    }
+
+    private var windowHeight: CGFloat {
+        min(maxHeight, max(minHeight, headerHeight + navigation.pageHeight))
     }
 
     private var radiusLabel: String {
@@ -396,16 +437,15 @@ struct SettingsView: View {
     var body: some View {
         HStack(spacing: 0) {
             sidebar
-            Divider()
+            Rectangle().fill(Color.white.opacity(0.10)).frame(width: 0.5)
             detail
         }
         .id(language)
         .preferredColorScheme(.dark)
         .tint(settingsSilver)
-        .toggleStyle(TrailingSwitchStyle())
         .grayscale(1)
         .font(BrandFont.text(13))
-        .frame(width: 720, height: contentHeight)
+        .frame(width: 744, height: windowHeight)
         .onAppear { vm.refreshStatus() }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
             if (note.object as? NSWindow)?.title == L("Tunluk Settings", "Tunluk Ayarları") { vm.refreshStatus() }
@@ -418,6 +458,8 @@ struct SettingsView: View {
         }
     }
 
+    // MARK: Sidebar
+
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
@@ -426,32 +468,36 @@ struct SettingsView: View {
                     .padding(2)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(L("Tunluk", "Tunluk")).font(BrandFont.wordmark(13))
-                    Text(L("Version \(version)", "Sürüm \(version)")).font(BrandFont.text(10)).foregroundColor(.secondary)
+                    Text(L("Version \(version)", "Sürüm \(version)")).font(BrandFont.text(10)).foregroundColor(settingsHelp)
                 }
             }
             .padding(.horizontal, 14)
             .padding(.top, 22)
 
-            VStack(spacing: 3) {
+            VStack(spacing: 2) {
                 ForEach(SettingsPage.allCases) { page in
                     let selected = navigation.selection == page
                     Button {
                         navigation.selection = page
                         focusedPage = page
                     } label: {
-                        HStack(spacing: 8) {
+                        HStack(spacing: 9) {
                             Image(systemName: page.symbol)
-                                .foregroundStyle(settingsSilver)
-                                .frame(width: 21)
+                                .font(.system(size: 16, weight: .regular))
+                                .foregroundStyle(selected ? Color.white : settingsSilver)
+                                .frame(width: 22)
                                 .accessibilityHidden(true)
-                            Text(page.title)
+                            Text(page.title).lineLimit(1)
                             Spacer(minLength: 0)
                         }
-                        .padding(.horizontal, 9)
+                        .padding(.horizontal, 10)
                         .frame(height: 32)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(.white.opacity(selected ? 0.10 : 0)))
-                        .overlay(RoundedRectangle(cornerRadius: 8)
-                            .strokeBorder(settingsSilver.opacity(selected ? 0.35 : 0), lineWidth: 1))
+                        .background(RoundedRectangle(cornerRadius: 7).fill(settingsSilver.opacity(selected ? 0.12 : 0)))
+                        .overlay(alignment: .leading) {
+                            if selected {
+                                Capsule().fill(settingsSilver).frame(width: 2, height: 16).padding(.leading, 2)
+                            }
+                        }
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -473,407 +519,711 @@ struct SettingsView: View {
             .padding(.horizontal, 8)
             Spacer()
         }
-        .frame(width: 196)
+        .frame(width: 220)
         .background(Color(white: 0.08))
     }
 
+    // MARK: Detail
+
     private var detail: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(navigation.selection.title)
-                .font(BrandFont.text(25, .semibold))
-                .padding(.horizontal, 22)
-                .padding(.top, 24)
-                .padding(.bottom, 8)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(navigation.selection.title)
+                    .font(BrandFont.text(22, .semibold))
+                Text(navigation.selection.intro)
+                    .font(BrandFont.text(12))
+                    .foregroundColor(settingsHelp)
+                    .lineLimit(2)
+            }
+            .padding(.horizontal, 22)
+            .padding(.top, 22)
+            .frame(height: headerHeight, alignment: .topLeading)
+
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 20) {
                     switch navigation.selection {
-                    case .general: generalSection
-                    case .snap: snapSection
-                    case .switcher: switcherSection
-                    case .appearance:
+                    case .general: generalPage
+                    case .snap: snapPage
+                    case .middleScroll: middleScrollPage
+                    case .switcher: switcherPage
+                    case .system:
                         if #available(macOS 15, *) {
-                            appearanceSection
+                            systemPage
                         } else {
-                            SettingsCard { note(L("These settings require macOS 15 or later.", "Bu ayarlar macOS 15 veya daha yenisinde kullanılabilir.")) }
-                        }
-                    case .excluded: excludedSection
-                    case .about:
-                        SettingsCard {
-                            VStack(spacing: 10) {
-                                Image(nsImage: appLogo ?? NSApp.applicationIconImage)
-                                    .resizable().scaledToFit().frame(width: 88, height: 88)
-                                Text(L("Tunluk", "Tunluk")).font(BrandFont.wordmark(22))
-                                Text(L("Version \(version)", "Sürüm \(version)")).foregroundColor(.secondary)
-                                Text(L("Drag windows to a screen edge to snap them into place.", "Pencereleri ekran kenarına sürükleyerek yerleştir."))
-                                    .multilineTextAlignment(.center).foregroundColor(.secondary)
-                                Text(L("Made by JK.", "JK tarafından yapıldı.")).font(BrandFont.text(10)).foregroundColor(.secondary)
+                            SGroup {
+                                SInfoRow(L("These settings require macOS 15 or later.", "Bu ayarlar macOS 15 veya daha yenisinde kullanılabilir."))
                             }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 18)
                         }
-                        SettingsCard {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(L("Uninstall Tunluk", "Tunluk’u kaldır"))
-                                    Text(L("Removes the app, settings, cache, login item and permissions. Files go to the Trash.", "Uygulamayı, ayarlarını, önbelleğini, girişte açılma kaydını ve izinlerini kaldırır. Dosyalar Çöp Sepeti’ne gider."))
-                                        .font(BrandFont.text(10)).foregroundColor(.secondary)
-                                }
-                                Spacer(minLength: 12)
-                                Button(L("Uninstall…", "Kaldır…"), role: .destructive) { Uninstaller.confirmAndRun() }
-                            }
-                            .padding(.vertical, 4)
-                        }
+                    case .excluded: excludedPage
+                    case .about: aboutPage
                     }
                 }
                 .padding(.horizontal, 22)
-                .padding(.top, 10)
-                .padding(.bottom, 22)
+                .padding(.bottom, 24)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(GeometryReader { geo in
+                    Color.clear.preference(key: ContentHeightKey.self, value: geo.size.height)
+                })
             }
+            .onPreferenceChange(ContentHeightKey.self) { navigation.pageHeight = $0 }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Color(white: 0.06))
     }
 
-    private func permissionCard(title: String, allowed: Bool, actionTitle: String,
-                                action: @escaping () -> Void) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: allowed ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                .foregroundColor(settingsSilver)
-                .font(BrandFont.text(17))
-            Text(title)
-            Spacer(minLength: 8)
-            if !allowed { Button(actionTitle, action: action).buttonStyle(SettingsPrimaryButton()) }
-        }
-        .padding(.vertical, 5)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
+    // MARK: General
 
-    private var appearanceSection: some View {
-        SettingsCard {
-            HStack {
-                Toggle(L("macOS tiling margins", "macOS döşeme kenar boşlukları"), isOn: Binding(
-                    get: { vm.tiledMargins },
-                    set: { vm.setTiledMargins($0) }
-                ))
-                Spacer()
-                Button(L("Restore default", "Varsayılana dön")) { vm.resetTiledMargins() }
-                    .buttonStyle(SettingsRestoreButton())
-                    .disabled(!vm.tiledMarginsCustomized)
-            }
-            note(L("Applies to macOS tiling. Tunluk has its own window gap setting.", "macOS’in kendi döşeme düzeni içindir; Tunluk’un pencere boşluğundan ayrıdır."))
-
-            if #available(macOS 26, *) {
-                HStack(spacing: 10) {
-                    Text(L("Window corner radius", "Pencere köşe yuvarlaklığı"))
-                    Spacer()
-                    Text(vm.cornerRadiusCustomized || vm.draggingRadius ? radiusLabel : L("Default", "Varsayılan"))
-                        .monospacedDigit()
-                        .foregroundColor(.secondary)
-                    Button(L("Restore default", "Varsayılana dön")) { vm.resetCornerRadius() }
-                        .buttonStyle(SettingsRestoreButton())
-                        .disabled(!vm.cornerRadiusCustomized)
-                }
-                HStack(spacing: 16) {
-                    // Continuous (no ticks); the value is rounded to whole points when applied.
-                    Slider(value: $vm.cornerRadiusValue, in: 0...40, onEditingChanged: { editing in
-                        vm.draggingRadius = editing
-                        if !editing { vm.applyCornerRadius() }
-                    })
-                    // Live preview: a corner drawn with the chosen radius, 1 pt = 1 pt.
-                    RoundedRectangle(cornerRadius: vm.cornerRadiusValue.rounded(), style: .continuous)
-                        .fill(settingsSilver.opacity(0.18))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: vm.cornerRadiusValue.rounded(), style: .continuous)
-                                .stroke(settingsSilver.opacity(0.8), lineWidth: 1.5)
-                        )
-                        .frame(width: 72, height: 52)
-                        .opacity(vm.cornerRadiusCustomized || vm.draggingRadius ? 1 : 0.4)
-                }
-                note(L("Experimental macOS setting. macOS does not report its default value, so the preview stays dimmed until you set a radius. Support varies by app and macOS version. Some apps need to be reopened.", "Deneysel macOS ayarıdır. macOS kendi varsayılan değerini göstermez; bu yüzden ayar yapılmadığında \"Varsayılan\" yazar ve önizleme soluk kalır. Her uygulamada veya macOS sürümünde çalışmayabilir; bazı uygulamaları yeniden açmak gerekir."))
-            }
-
-            if let error = vm.appearanceError {
-                Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .font(BrandFont.text(10))
-                    .foregroundColor(settingsSilver)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            } else if let notice = vm.appearanceNotice {
-                note(notice)
-            }
-        } header: {
-            Text(L("macOS window appearance", "macOS pencere görünümü"))
-        } footer: {
-            note(L("These settings change macOS preferences for your account.", "Bu ayarlar kullanıcı hesabındaki macOS tercihlerini değiştirir."))
-        }
-    }
-
-    private var switcherSection: some View {
-        SettingsCard {
-            Toggle(L("Enable window switcher", "Pencere değiştiriciyi etkinleştir"), isOn: $vm.switcherEnabled)
-            if vm.switcherEnabled {
-                SwitcherSettingsPreview(size: vm.switcherSize)
-                Picker(L("Shortcut", "Kısayol"), selection: $vm.switcherShortcut) {
-                    ForEach(SwitcherShortcut.allCases, id: \.rawValue) { shortcut in
-                        Text(shortcut.title).tag(shortcut)
+    private var generalPage: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            SGroup(L("Language", "Dil")) {
+                SRow(L("Language", "Dil")) {
+                    Picker("", selection: Binding(get: { language }, set: { AppLanguage.select($0) })) {
+                        Text("English").tag("en")
+                        Text("Türkçe").tag("tr")
                     }
-                }
-                Picker(L("Appearance", "Görünüm"), selection: $vm.switcherStyle) {
-                    ForEach(SwitcherStyle.allCases, id: \.rawValue) { style in
-                        Text(style.title).tag(style)
-                    }
-                }
-                Picker(L("Size", "Boyut"), selection: $vm.switcherSize) {
-                    ForEach(SwitcherSize.allCases, id: \.rawValue) { size in
-                        Text(size.title).tag(size)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .disabled(vm.switcherStyle != .thumbnails)
-                Picker(L("Visible windows", "Gösterilen pencereler"), selection: $vm.switcherScreens) {
-                    ForEach(SwitcherScreens.allCases, id: \.rawValue) { option in
-                        Text(option.title).tag(option)
-                    }
-                }
-                Toggle(L("Show minimized windows", "Küçültülmüş pencereleri göster"), isOn: $vm.switcherShowMinimized)
-                Toggle(L("Show hidden apps", "Gizlenmiş uygulamaları göster"), isOn: $vm.switcherShowHidden)
-                Toggle(L("Show windows on other desktops", "Başka masaüstündeki pencereleri göster"), isOn: $vm.switcherShowOtherSpaces)
-                Toggle(L("Show status badges (Minimized, Hidden, Other desktop)", "Durum etiketleri (Küçültüldü, Gizli, Başka masaüstü)"), isOn: $vm.switcherShowBadges)
-                Toggle(L("Enlarge selected window preview", "Seçili pencere önizlemesini büyüt"), isOn: $vm.switcherPreviewSelected)
-                note(L("As you press Tab, the selected window’s preview expands in place. The background may appear blurred.", "Açıkken Tab ile gezerken seçili pencerenin görüntüsü yerinde büyütülür; arka plan bulanık görünebilir."))
-                if vm.switcherShortcut == .commandTab {
-                    note(L("While Tunluk is running, this shortcut opens Tunluk’s switcher instead of the macOS app switcher.", "Bu seçenekte Tunluk çalışırken macOS’in kendi uygulama değiştiricisi bu tuşla açılmaz."))
-                    if vm.switcherTapFailed {
-                        Label(L("The selected shortcut requires Accessibility permission. The shortcut may be unavailable until you grant it.", "Seçili kısayol için Erişilebilirlik izni gerekir. İzin verene kadar kısayol çalışmayabilir."),
-                              systemImage: "exclamationmark.triangle.fill")
-                            .foregroundColor(settingsSilver)
-                    }
-                }
-                permissionCard(title: L("Window thumbnails (Screen Recording)", "Pencere küçük resimleri (Ekran Kaydı)"),
-                               allowed: vm.screenRecordingAllowed, actionTitle: L("Open Settings", "Ayarları Aç")) {
-                    vm.requestScreenRecording()
-                }
-                note(L("Without permission, the switcher shows app icons. Screen Recording enables thumbnails.", "İzin olmadan uygulama simgeleri gösterilir; küçük resimler için Ekran Kaydı izni gerekir."))
-            }
-        } footer: {
-            if vm.switcherEnabled {
-                note(L("Hold the shortcut and press Tab to select a window. Release to switch. Space opens search, Return switches, and Esc cancels.", "Kısayolu basılı tutup Tab ile seç; bırakınca pencereye geç. Boşluk aramayı açar; Enter geçiş, Esc iptal eder."))
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func scrollAppList(_ title: String, _ list: ReferenceWritableKeyPath<SettingsViewModel, [String]>, never: Bool) -> some View {
-        Text(title).font(BrandFont.text(11)).foregroundColor(.secondary)
-        ForEach(vm[keyPath: list], id: \.self) { id in
-            HStack {
-                Text(SettingsViewModel.displayName(for: id))
-                Spacer()
-                Button { vm[keyPath: list].removeAll { $0 == id } } label: { Image(systemName: "minus.circle") }
-                    .buttonStyle(.borderless)
-                    .help(L("Remove from list", "Listeden kaldır"))
-                    .accessibilityLabel(L("Remove \(SettingsViewModel.displayName(for: id))", "\(SettingsViewModel.displayName(for: id)) uygulamasını kaldır"))
-            }
-        }
-        Button(L("Add App…", "Uygulama ekle…")) { vm.addScrollApp(never: never) }
-    }
-
-    /// Small secondary text, left-aligned and wrapping (Form footers default to trailing).
-    private func note(_ text: String) -> some View {
-        Text(text)
-            .font(BrandFont.text(10))
-            .foregroundColor(.secondary)
-            .multilineTextAlignment(.leading)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    // Genel
-    private var generalSection: some View {
-        SettingsCard {
-            HStack {
-                Text(L("Language", "Dil"))
-                Spacer()
-                Picker("", selection: Binding(get: { language }, set: { AppLanguage.select($0) })) {
-                    Text("English").tag("en")
-                    Text("Türkçe").tag("tr")
-                }
-                .labelsHidden().fixedSize()
-                .accessibilityLabel(Text(L("Language", "Dil")))
-            }
-            Toggle(L("Drag to snap", "Sürükleyerek yerleştirme"), isOn: $vm.enabled)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Toggle(L("Middle-button scrolling (Beta)", "Orta tuşla kaydırma (Beta)"), isOn: $vm.middleScrollEnabled)
-                note(L("Hold the middle button and move the mouse to scroll, in any app where the pointer is over scrollable content. A plain click still works; games and design apps are skipped automatically.",
-                       "Orta tuşu basılı tutup fareyi oynatınca, işaretçi kaydırılabilir içerikteyken sayfa kayar. Normal tık aynen çalışır; oyunlar ve tasarım uygulamaları otomatik atlanır."))
-                if vm.middleScrollEnabled {
-                    HStack(spacing: 10) {
-                        Text(L("Scroll speed", "Kaydırma hızı"))
-                        Slider(value: $vm.middleScrollSpeed, in: 0.25...3)
-                        Text(String(format: "%.2f×", vm.middleScrollSpeed)).monospacedDigit().foregroundColor(.secondary)
-                    }
-                    scrollAppList(L("Always on in", "Her zaman açık"), \.middleScrollApps, never: false)
-                    scrollAppList(L("Never in", "Asla"), \.middleScrollNeverApps, never: true)
+                    .labelsHidden()
+                    .accessibilityLabel(Text(L("Language", "Dil")))
+                    .controlWidth()
                 }
             }
-            .disabled(!vm.enabled)
 
-            VStack(alignment: .leading, spacing: 4) {
-                Toggle(L("Launch at login", "Girişte başlat"), isOn: Binding(
+            SGroup(L("Startup", "Açılış")) {
+                SToggleRow(L("Launch at login", "Girişte başlat"),
+                           help: vm.loginError, isOn: Binding(
                     get: { vm.launchAtLogin },
                     set: { vm.setLaunchAtLogin($0) }
                 ))
-                if let err = vm.loginError {
-                    Text(err)
-                        .font(BrandFont.text(10))
-                        .foregroundColor(settingsSilver)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
             }
 
-            permissionCard(title: vm.trusted ? L("Accessibility allowed", "Erişilebilirlik izni verildi") : L("Accessibility permission required", "Erişilebilirlik izni gerekli"),
-                           allowed: vm.trusted, actionTitle: L("Open Settings", "Ayarları Aç")) {
-                Permissions.openAccessibilitySettings()
+            SGroup(L("Permissions", "İzinler")) {
+                SStatusRow(label: L("Accessibility", "Erişilebilirlik"),
+                           help: vm.trusted
+                               ? L("Tunluk can move and resize windows.", "Tunluk pencereleri taşıyıp boyutlandırabilir.")
+                               : L("Needed to move and resize windows.", "Pencereleri taşımak ve boyutlandırmak için gerekli."),
+                           allowed: vm.trusted) {
+                    Permissions.openAccessibilitySettings()
+                }
             }
 
             if vm.tilingConflict {
-                VStack(alignment: .leading, spacing: 6) {
-                    Label {
-                        Text(L("macOS edge tiling may be on", "macOS’in kendi kenar döşemesi açık olabilir"))
-                    } icon: {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundColor(settingsSilver)
-                    }
-                    Text(L("Built-in window tiling may be on and could conflict with Tunluk. You can turn it off in Desktop & Dock settings.", "macOS’in yerleşik pencere döşemesi açık olabilir ve Tunluk ile çakışabilir. Masaüstü ve Dock ayarlarından kapatman önerilir."))
-                        .font(BrandFont.text(10))
-                        .foregroundColor(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Button(L("Desktop & Dock Settings", "Masaüstü ve Dock Ayarları")) {
-                        Permissions.openDesktopAndDockSettings()
+                SGroup(L("Heads-up", "Dikkat")) {
+                    SRow(L("macOS edge tiling may be on", "macOS’in kendi kenar döşemesi açık olabilir"),
+                         help: L("Built-in window tiling may be on and could conflict with Tunluk. You can turn it off in Desktop & Dock settings.",
+                                 "macOS’in yerleşik pencere döşemesi açık olabilir ve Tunluk ile çakışabilir. Masaüstü ve Dock ayarlarından kapatman önerilir.")) {
+                        Button(L("Desktop & Dock Settings", "Masaüstü ve Dock Ayarları")) {
+                            Permissions.openDesktopAndDockSettings()
+                        }
+                        .buttonStyle(SettingsButton())
                     }
                 }
             }
         }
     }
 
-    // Yerleştirme
-    private var snapSection: some View {
-        SettingsCard {
+    // MARK: Snapping
+
+    private var snapPage: some View {
+        VStack(alignment: .leading, spacing: 20) {
             SnapSettingsPreview(triggerDistance: vm.triggerDistance, gap: vm.gap,
                                 bottomThirds: vm.bottomEdgeSnaps)
-            VStack(alignment: .leading, spacing: 6) {
-                Text(L("Snap near screen edges", "Kenara yaklaşınca yerleştir"))
-                    .accessibilityHidden(true)
-                Picker(L("Snap near screen edges", "Kenara yaklaşınca yerleştir"), selection: $vm.triggerDistance) {
-                    Text(L("Very close", "Çok yakın")).tag(3.0)
-                    Text(L("Low", "Az")).tag(15.0)
-                    Text(L("Normal", "Normal")).tag(30.0)
-                    Text(L("Early", "Erken")).tag(45.0)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-            }
+                .dimmed(!vm.enabled)
 
-            Toggle(L("Restore original size when dragging", "Sürükleyince eski boyutuna dön"), isOn: $vm.restoreOnDrag)
-            Toggle(L("Show layout bar at the top", "Üstte düzen paneli"), isOn: $vm.snapBarEnabled)
-            Toggle(L("Choose a window for the other side", "Karşı taraf için pencere seç"), isOn: $vm.snapAssistEnabled)
-            Text(L("After you drop a window, choose another to fill the available space.", "Pencereyi bıraktığında, boş alanı doldurmak için başka bir pencere seçersin."))
-                .font(BrandFont.text(10)).foregroundColor(.secondary)
-            Toggle(L("Fill the space beside a snapped window", "Yerleşik pencerenin yanındaki boşluğu doldur"), isOn: $vm.fillRemaining)
-            Toggle(L("Keyboard tiling (Fn+Control+arrows)", "Klavyeyle yerleştirme (Fn+Ctrl+ok)"), isOn: $vm.keyboardTiling)
-            Text(L("macOS Fn+Control+arrow shortcuts use Tunluk's gap.", "macOS'un Fn+Control+ok kısayolları Tunluk'un boşluk ayarıyla yerleşir."))
-                .font(BrandFont.text(10)).foregroundColor(.secondary)
-            Toggle(L("Resize adjacent windows together", "Yan yana pencereleri birlikte boyutlandır"), isOn: $vm.linkedResize)
-            Toggle(L("Sticky display edges", "Ekran kenarında yapış"), isOn: $vm.stickyDisplayEdge)
-            Text(L("Slow drags pause at the edge between displays to offer snapping; fast drags pass through.", "Yavaş sürüklemede ekranlar arası kenarda durup yerleştirme sunar; hızlıda direkt geçer."))
-                .font(BrandFont.text(10)).foregroundColor(.secondary)
-            Toggle(L("Bottom edge → thirds", "Alt kenar → üçte birler"), isOn: $vm.bottomEdgeSnaps)
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text(L("Window gap", "Pencere boşluğu"))
-                    Spacer()
-                    Text(vm.gap == 0 ? L("None", "Yok") : L("\(Int(vm.gap)) pt", "\(Int(vm.gap)) pt"))
-                        .foregroundColor(.secondary)
-                        .monospacedDigit()
-                }
-                Slider(value: $vm.gap, in: 0...16, step: 2)
-            }
-
-            Toggle(L("Give trackpad feedback when snapping", "Kenara gelince trackpad titreşsin"), isOn: $vm.hapticEnabled)
-            DisclosureGroup(L("Advanced", "Gelişmiş")) {
-                if vm.hapticEnabled {
-                    HStack {
-                        Picker(L("Feedback", "Titreşim"), selection: $vm.hapticPattern) {
-                            Text(L("Light", "Hafif")).tag(0)
-                            Text(L("Medium", "Orta")).tag(1)
-                            Text(L("Strong", "Belirgin")).tag(2)
+            SGroup(L("Drag", "Sürükleme")) {
+                SToggleRow(L("Drag to snap", "Sürükleyerek yerleştirme"),
+                           help: L("Turns snapping on or off. Middle-button scrolling also needs this on.",
+                                   "Yerleştirmeyi açar veya kapatır. Orta tuşla kaydırma da bunun açık olmasını ister."),
+                           isOn: $vm.enabled)
+                Group {
+                    SRow(L("Snap near screen edges", "Kenara yaklaşınca yerleştir"),
+                         help: L("“Very close” snaps when the pointer is within 3 pt of the edge.",
+                                 "“Çok yakın” seçilince imleç kenara en fazla 3 pt uzaklıktayken pencere yerleşir.")) {
+                        Picker(L("Snap near screen edges", "Kenara yaklaşınca yerleştir"), selection: $vm.triggerDistance) {
+                            Text(L("Very close", "Çok yakın")).tag(3.0)
+                            Text(L("Low", "Az")).tag(15.0)
+                            Text(L("Normal", "Normal")).tag(30.0)
+                            Text(L("Early", "Erken")).tag(45.0)
                         }
                         .pickerStyle(.segmented)
-                        Button(L("Try", "Dene")) { Haptics.tick(force: true) }
+                        .labelsHidden()
+                        .accessibilityLabel(Text(L("Snap near screen edges", "Kenara yaklaşınca yerleştir")))
+                        .controlWidth()
+                    }
+                    SToggleRow(L("Restore original size when dragging", "Sürükleyince eski boyutuna dön"), isOn: $vm.restoreOnDrag)
+                    SToggleRow(L("Show layout bar at the top", "Üstte düzen paneli"), isOn: $vm.snapBarEnabled)
+                    SToggleRow(L("Choose a window for the other side", "Karşı taraf için pencere seç"),
+                               help: L("After you drop a window, choose another to fill the available space.",
+                                       "Pencereyi bıraktığında, boş alanı doldurmak için başka bir pencere seçersin."),
+                               isOn: $vm.snapAssistEnabled)
+                    SToggleRow(L("Fill the space beside a snapped window", "Yerleşik pencerenin yanındaki boşluğu doldur"), isOn: $vm.fillRemaining)
+                }
+                .dimmed(!vm.enabled)
+            }
+
+            SGroup(L("Gap & layout", "Boşluk ve düzen")) {
+                SRow(L("Window gap", "Pencere boşluğu")) {
+                    HStack(spacing: 10) {
+                        Slider(value: $vm.gap, in: 0...16, step: 2)
+                            .accessibilityLabel(Text(L("Window gap", "Pencere boşluğu")))
+                            .frame(width: 160)
+                        Text(vm.gap == 0 ? L("None", "Yok") : L("\(Int(vm.gap)) pt", "\(Int(vm.gap)) pt"))
+                            .foregroundColor(settingsHelp)
+                            .monospacedDigit()
+                            .frame(width: 44, alignment: .trailing)
                     }
                 }
-
-                Toggle(L("Adaptive sensitivity (experimental)", "Adaptif hassasiyet (deneysel)"), isOn: $vm.adaptive)
+                SToggleRow(L("Bottom edge → thirds", "Alt kenar → üçte birler"), isOn: $vm.bottomEdgeSnaps)
+                SToggleRow(L("Resize adjacent windows together", "Yan yana pencereleri birlikte boyutlandır"), isOn: $vm.linkedResize)
             }
-        } footer: {
-            note(L("Very close snaps when the pointer is within 3 pt of the edge.", "Çok yakın seçildiğinde imleç kenara en fazla 3 pt uzaklıktayken pencere yerleşir."))
+            .dimmed(!vm.enabled)
+
+            SGroup(L("Keyboard", "Klavye")) {
+                SToggleRow(L("Keyboard tiling (Fn+Control+arrows)", "Klavyeyle yerleştirme (Fn+Ctrl+ok)"),
+                           help: L("macOS Fn+Control+arrow shortcuts use Tunluk’s gap.",
+                                   "macOS’in Fn+Control+ok kısayolları Tunluk’un boşluk ayarıyla yerleşir."),
+                           isOn: $vm.keyboardTiling)
+            }
+            .dimmed(!vm.enabled)
+
+            SGroup(L("Multiple displays", "Birden çok ekran")) {
+                SToggleRow(L("Sticky display edges", "Ekran kenarında yapış"),
+                           help: L("Slow drags pause at the edge between displays to offer snapping; fast drags pass through.",
+                                   "Yavaş sürüklemede ekranlar arası kenarda durup yerleştirme sunar; hızlıda direkt geçer."),
+                           isOn: $vm.stickyDisplayEdge)
+            }
+            .dimmed(!vm.enabled)
+
+            SGroup {
+                DisclosureGroup(isExpanded: $navigation.advancedOpen) {
+                    VStack(spacing: 0) {
+                        SToggleRow(L("Give trackpad feedback when snapping", "Kenara gelince trackpad titreşsin"), isOn: $vm.hapticEnabled)
+                        if vm.hapticEnabled {
+                            SRow(L("Feedback strength", "Titreşim gücü")) {
+                                HStack(spacing: 8) {
+                                    Picker(L("Feedback strength", "Titreşim gücü"), selection: $vm.hapticPattern) {
+                                        Text(L("Light", "Hafif")).tag(0)
+                                        Text(L("Medium", "Orta")).tag(1)
+                                        Text(L("Strong", "Belirgin")).tag(2)
+                                    }
+                                    .pickerStyle(.segmented)
+                                    .labelsHidden()
+                                    .accessibilityLabel(Text(L("Feedback strength", "Titreşim gücü")))
+                                    .frame(width: 168)
+                                    Button(L("Try", "Dene")) { Haptics.tick(force: true) }
+                                        .buttonStyle(SettingsButton())
+                                }
+                            }
+                        }
+                        SToggleRow(L("Adaptive sensitivity (experimental)", "Adaptif hassasiyet (deneysel)"), isOn: $vm.adaptive)
+                    }
+                    .padding(.top, 6)
+                } label: {
+                    Text(L("Advanced", "Gelişmiş"))
+                        .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                }
+                .padding(.horizontal, 14)
+            }
+            .dimmed(!vm.enabled)
         }
     }
 
-    // Hariç tutulan uygulamalar
-    private var excludedSection: some View {
-        SettingsCard {
-            if vm.excluded.isEmpty {
-                Text(L("No excluded apps", "Hiçbir uygulama hariç tutulmadı"))
-                    .foregroundColor(.secondary)
-            } else {
-                ForEach(vm.excluded, id: \.self) { id in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 1) {
-                            let name = SettingsViewModel.displayName(for: id)
-                            Text(name)
-                            if name != id {
-                                Text(id)
-                                    .font(BrandFont.text(10))
-                                    .foregroundColor(.secondary)
+    // MARK: Middle-button scrolling
+
+    private var middleScrollPage: some View {
+        let on = vm.enabled && vm.middleScrollEnabled
+        return VStack(alignment: .leading, spacing: 20) {
+            SGroup {
+                SToggleRow(L("Middle-button scrolling (Beta)", "Orta tuşla kaydırma (Beta)"),
+                           help: L("Hold the middle button and move the mouse to scroll, in any app where the pointer is over scrollable content. A plain click still works; games and design apps are skipped automatically.",
+                                   "Orta tuşu basılı tutup fareyi oynatınca, işaretçi kaydırılabilir içerikteyken sayfa kayar. Normal tık aynen çalışır; oyunlar ve tasarım uygulamaları otomatik atlanır."),
+                           isOn: $vm.middleScrollEnabled)
+                    .dimmed(!vm.enabled)
+                if !vm.enabled {
+                    SInfoRow(L("Turned off because “Drag to snap” is off. Turn it on in Snapping.",
+                               "“Sürükleyerek yerleştirme” kapalı olduğu için devre dışı. Yerleştirme sayfasından aç."))
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 20) {
+                SGroup(L("Speed", "Hız")) {
+                    SRow(L("Scroll speed", "Kaydırma hızı")) {
+                        HStack(spacing: 10) {
+                            Slider(value: $vm.middleScrollSpeed, in: 0.25...3)
+                                .accessibilityLabel(Text(L("Scroll speed", "Kaydırma hızı")))
+                                .frame(width: 160)
+                            Text(String(format: "%.2f×", vm.middleScrollSpeed))
+                                .monospacedDigit().foregroundColor(settingsHelp)
+                                .frame(width: 44, alignment: .trailing)
+                        }
+                    }
+                }
+                scrollAppGroup(title: L("Always on in", "Her zaman açık"),
+                               help: L("Scrolls in these apps even where the automatic rules would skip them.",
+                                       "Otomatik kurallar atlasa bile bu uygulamalarda kaydırır."),
+                               list: \.middleScrollApps, never: false)
+                scrollAppGroup(title: L("Never in", "Asla"),
+                               help: L("Never scrolls in these apps, even where it would normally work.",
+                                       "Normalde çalışsa bile bu uygulamalarda hiç kaydırmaz."),
+                               list: \.middleScrollNeverApps, never: true)
+            }
+            .padding(.leading, 16)
+            .dimmed(!on)
+        }
+    }
+
+    private func scrollAppGroup(title: String, help: String,
+                                list: ReferenceWritableKeyPath<SettingsViewModel, [String]>, never: Bool) -> some View {
+        SGroup(title, help: help) {
+            appRows(vm[keyPath: list], empty: L("No apps added yet", "Henüz uygulama eklenmedi")) { id in
+                vm[keyPath: list].removeAll { $0 == id }
+            }
+            SAddRow { vm.addScrollApp(never: never) }
+        }
+    }
+
+    // MARK: Window switcher
+
+    private var switcherPage: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            SGroup {
+                SToggleRow(L("Enable window switcher", "Pencere değiştiriciyi etkinleştir"), isOn: $vm.switcherEnabled)
+            }
+            if vm.switcherEnabled {
+                SGroup(L("Shortcut", "Kısayol")) {
+                    SRow(L("Shortcut", "Kısayol"),
+                         help: L("Hold the shortcut and press Tab to select a window. Release to switch. Space opens search, Return switches, and Esc cancels.",
+                                 "Kısayolu basılı tutup Tab ile seç; bırakınca pencereye geç. Boşluk aramayı açar; Enter geçiş, Esc iptal eder.")) {
+                        Picker(L("Shortcut", "Kısayol"), selection: $vm.switcherShortcut) {
+                            ForEach(SwitcherShortcut.allCases, id: \.rawValue) { shortcut in
+                                Text(shortcut.title).tag(shortcut)
                             }
                         }
-                        Spacer()
-                        Button {
-                            vm.remove(id)
-                        } label: {
-                            Image(systemName: "minus.circle")
+                        .labelsHidden()
+                        .accessibilityLabel(Text(L("Shortcut", "Kısayol")))
+                        .controlWidth()
+                    }
+                    if vm.switcherShortcut == .commandTab {
+                        SInfoRow(L("While Tunluk is running, this shortcut opens Tunluk’s switcher instead of the macOS app switcher.",
+                                   "Bu seçenekte Tunluk çalışırken macOS’in kendi uygulama değiştiricisi bu tuşla açılmaz."))
+                        if vm.switcherTapFailed {
+                            SInfoRow(L("The selected shortcut requires Accessibility permission. The shortcut may be unavailable until you grant it.",
+                                       "Seçili kısayol için Erişilebilirlik izni gerekir. İzin verene kadar kısayol çalışmayabilir."),
+                                     warning: true)
                         }
-                        .buttonStyle(.borderless)
-                        .help(L("Remove from list", "Listeden kaldır"))
-                        .accessibilityLabel(L("Remove \(SettingsViewModel.displayName(for: id))", "\(SettingsViewModel.displayName(for: id)) uygulamasını kaldır"))
+                    }
+                }
+
+                SGroup(L("Appearance", "Görünüm")) {
+                    SRow(L("Style", "Stil")) {
+                        Picker(L("Style", "Stil"), selection: $vm.switcherStyle) {
+                            ForEach(SwitcherStyle.allCases, id: \.rawValue) { style in
+                                Text(style.title).tag(style)
+                            }
+                        }
+                        .labelsHidden()
+                        .accessibilityLabel(Text(L("Style", "Stil")))
+                        .controlWidth()
+                    }
+                    SRow(L("Size", "Boyut"),
+                         help: L("Applies to the Thumbnails style.", "Küçük resimler stilinde geçerlidir.")) {
+                        Picker(L("Size", "Boyut"), selection: $vm.switcherSize) {
+                            ForEach(SwitcherSize.allCases, id: \.rawValue) { size in
+                                Text(size.title).tag(size)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .accessibilityLabel(Text(L("Size", "Boyut")))
+                        .controlWidth()
+                    }
+                    .dimmed(vm.switcherStyle != .thumbnails)
+                }
+
+                SGroup(L("Which windows", "Hangi pencereler")) {
+                    SRow(L("Visible windows", "Gösterilen pencereler")) {
+                        Picker(L("Visible windows", "Gösterilen pencereler"), selection: $vm.switcherScreens) {
+                            ForEach(SwitcherScreens.allCases, id: \.rawValue) { option in
+                                Text(option.title).tag(option)
+                            }
+                        }
+                        .labelsHidden()
+                        .accessibilityLabel(Text(L("Visible windows", "Gösterilen pencereler")))
+                        .controlWidth()
+                    }
+                    SToggleRow(L("Show minimized windows", "Küçültülmüş pencereleri göster"), isOn: $vm.switcherShowMinimized)
+                    SToggleRow(L("Show hidden apps", "Gizlenmiş uygulamaları göster"), isOn: $vm.switcherShowHidden)
+                    SToggleRow(L("Show windows on other desktops", "Başka masaüstündeki pencereleri göster"), isOn: $vm.switcherShowOtherSpaces)
+                    SToggleRow(L("Show status badges", "Durum etiketlerini göster"),
+                               help: L("Marks windows as Minimized, Hidden or Other desktop.",
+                                       "Pencereleri Küçültüldü, Gizli veya Başka masaüstü olarak işaretler."),
+                               isOn: $vm.switcherShowBadges)
+                }
+
+                SGroup(L("Preview", "Önizleme")) {
+                    SwitcherSettingsPreview(size: vm.switcherSize)
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                    SToggleRow(L("Enlarge selected window preview", "Seçili pencere önizlemesini büyüt"),
+                               help: L("As you press Tab, the selected window’s preview expands in place. The background may appear blurred.",
+                                       "Açıkken Tab ile gezerken seçili pencerenin görüntüsü yerinde büyütülür; arka plan bulanık görünebilir."),
+                               isOn: $vm.switcherPreviewSelected)
+                }
+
+                SGroup(L("Permissions", "İzinler")) {
+                    SStatusRow(label: L("Screen Recording", "Ekran Kaydı"),
+                               help: L("Without permission, the switcher shows app icons. Screen Recording enables thumbnails.",
+                                       "İzin olmadan uygulama simgeleri gösterilir; küçük resimler için Ekran Kaydı izni gerekir."),
+                               allowed: vm.screenRecordingAllowed) {
+                        vm.requestScreenRecording()
                     }
                 }
             }
-            Button(L("Add App…", "Uygulama ekle…")) { vm.addApp() }
-        } header: {
-            Text(L("Excluded apps", "Hariç tutulan uygulamalar"))
-        } footer: {
-            note(L("Windows from these apps will skip snapping when dragged.", "Bu uygulamaların pencereleri sürüklenirken yerleştirme yapılmaz."))
+        }
+    }
+
+    // MARK: macOS System
+
+    @available(macOS 15, *)
+    private var systemPage: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            SGroup {
+                SInfoRow(L("These settings change macOS preferences for your account, not just Tunluk.",
+                           "Bu ayarlar yalnızca Tunluk’u değil, kullanıcı hesabındaki macOS tercihlerini değiştirir."),
+                         warning: true)
+            }
+
+            SGroup(L("Tiling", "Döşeme")) {
+                SToggleRow(L("macOS tiling margins", "macOS döşeme kenar boşlukları"),
+                           help: L("Applies to macOS tiling. Tunluk has its own window gap setting.",
+                                   "macOS’in kendi döşeme düzeni içindir; Tunluk’un pencere boşluğundan ayrıdır."),
+                           isOn: Binding(get: { vm.tiledMargins }, set: { vm.setTiledMargins($0) }))
+            }
+
+            if #available(macOS 26, *) {
+                SGroup(L("Corners", "Köşeler")) {
+                    SRow(L("Window corner radius", "Pencere köşe yuvarlaklığı")) {
+                        Text(vm.cornerRadiusCustomized || vm.draggingRadius ? radiusLabel : L("Default", "Varsayılan"))
+                            .monospacedDigit()
+                            .foregroundColor(settingsHelp)
+                    }
+                    HStack(spacing: 16) {
+                        // Continuous (no ticks); the value is rounded to whole points when applied.
+                        Slider(value: $vm.cornerRadiusValue, in: 0...40, onEditingChanged: { editing in
+                            vm.draggingRadius = editing
+                            if !editing { vm.applyCornerRadius() }
+                        })
+                        .accessibilityLabel(Text(L("Window corner radius", "Pencere köşe yuvarlaklığı")))
+                        // Live preview: a corner drawn with the chosen radius, 1 pt = 1 pt.
+                        RoundedRectangle(cornerRadius: vm.cornerRadiusValue.rounded(), style: .continuous)
+                            .fill(settingsSilver.opacity(0.18))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: vm.cornerRadiusValue.rounded(), style: .continuous)
+                                    .stroke(settingsSilver.opacity(0.8), lineWidth: 1.5)
+                            )
+                            .frame(width: 72, height: 52)
+                            .opacity(vm.cornerRadiusCustomized || vm.draggingRadius ? 1 : 0.4)
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .settingsRowTopLine()
+                    SInfoRow(L("Experimental macOS setting. macOS does not report its default value, so the preview stays dimmed until you set a radius. Support varies by app and macOS version. Some apps need to be reopened.",
+                               "Deneysel macOS ayarıdır. macOS kendi varsayılan değerini göstermez; bu yüzden ayar yapılmadığında “Varsayılan” yazar ve önizleme soluk kalır. Her uygulamada veya macOS sürümünde çalışmayabilir; bazı uygulamaları yeniden açmak gerekir."))
+                }
+            }
+
+            SGroup(L("Reset", "Sıfırla")) {
+                SRow(L("Back to macOS defaults", "macOS varsayılanlarına dön"),
+                     help: L("Restores the settings above.", "Yukarıdaki ayarları eski haline getirir.")) {
+                    Button(L("Reset all", "Hepsini sıfırla")) { resetAllSystem() }
+                        .buttonStyle(SettingsButton())
+                        .disabled(!systemCustomized)
+                }
+                if let error = vm.appearanceError {
+                    SInfoRow(error, warning: true)
+                } else if let notice = vm.appearanceNotice {
+                    SInfoRow(notice)
+                }
+            }
+        }
+    }
+
+    private var systemCustomized: Bool {
+        if #available(macOS 26, *) { return vm.tiledMarginsCustomized || vm.cornerRadiusCustomized }
+        return vm.tiledMarginsCustomized
+    }
+
+    private func resetAllSystem() {
+        if vm.tiledMarginsCustomized { vm.resetTiledMargins() }
+        if #available(macOS 26, *), vm.cornerRadiusCustomized { vm.resetCornerRadius() }
+    }
+
+    // MARK: Excluded apps
+
+    private var excludedPage: some View {
+        SGroup(L("Excluded apps", "Hariç tutulan uygulamalar"),
+               help: L("Windows from these apps will skip snapping when dragged.",
+                       "Bu uygulamaların pencereleri sürüklenirken yerleştirme yapılmaz.")) {
+            appRows(vm.excluded, empty: L("No excluded apps", "Hiçbir uygulama hariç tutulmadı")) { vm.remove($0) }
+            SAddRow { vm.addApp() }
+        }
+    }
+
+    /// Shared app list rows (name, bundle id as help, remove button) with an empty-state line.
+    @ViewBuilder
+    private func appRows(_ ids: [String], empty: String, remove: @escaping (String) -> Void) -> some View {
+        if ids.isEmpty {
+            SInfoRow(empty)
+        } else {
+            ForEach(ids, id: \.self) { id in
+                let name = SettingsViewModel.displayName(for: id)
+                SRow(name, help: name != id ? id : nil) {
+                    Button { remove(id) } label: { Image(systemName: "minus.circle") }
+                        .buttonStyle(.borderless)
+                        .help(L("Remove from list", "Listeden kaldır"))
+                        .accessibilityLabel(L("Remove \(name)", "\(name) uygulamasını kaldır"))
+                }
+            }
+        }
+    }
+
+    // MARK: About
+
+    private var aboutPage: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            SGroup {
+                VStack(spacing: 8) {
+                    Image(nsImage: appLogo ?? NSApp.applicationIconImage)
+                        .resizable().scaledToFit().frame(width: 80, height: 80)
+                    Text(L("Tunluk", "Tunluk")).font(BrandFont.wordmark(22))
+                    Text(L("Version \(version)", "Sürüm \(version)")).foregroundColor(settingsHelp)
+                    Text(L("Drag windows to a screen edge to snap them into place.", "Pencereleri ekran kenarına sürükleyerek yerleştir."))
+                        .multilineTextAlignment(.center).foregroundColor(settingsHelp)
+                    Text(L("Made by Ali K.", "Ali K. tarafından yapıldı.")).font(BrandFont.text(12)).foregroundColor(settingsHelp)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 20)
+            }
+
+            SGroup(L("Danger zone", "Tehlikeli bölge"), danger: true) {
+                SRow(L("Uninstall Tunluk", "Tunluk’u kaldır"),
+                     help: L("Removes the app, settings, cache, login item and permissions. Files go to the Trash.",
+                             "Uygulamayı, ayarlarını, önbelleğini, girişte açılma kaydını ve izinlerini kaldırır. Dosyalar Çöp Sepeti’ne gider.")) {
+                    Button(L("Uninstall…", "Kaldır…"), role: .destructive) { Uninstaller.confirmAndRun() }
+                        .buttonStyle(SettingsButton(danger: true))
+                }
+            }
         }
     }
 }
 
-private let settingsSilver = Color(white: 0.773)
+// MARK: - Row / card system
 
-/// Label on the left, switch pinned to the trailing edge (the grouped-form look).
-private struct TrailingSwitchStyle: ToggleStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 12) {
-            configuration.label.accessibilityHidden(true)
-            Spacer(minLength: 12)
-            let control = Toggle(isOn: configuration.$isOn) { configuration.label }
-                .labelsHidden().toggleStyle(.switch)
-            if #available(macOS 15, *) {
-                control.accessibilityLabel { _ in configuration.label }
-            } else {
-                control
+private let settingsSilver = Color(white: 0.773)
+private let settingsHelp = Color.white.opacity(0.62)
+private let settingsDanger = Color(red: 1.0, green: 0.42, blue: 0.40)
+
+private extension View {
+    /// Dimmed and non-interactive when `off`.
+    func dimmed(_ off: Bool) -> some View {
+        self.disabled(off).opacity(off ? 0.4 : 1)
+    }
+
+    /// Common trailing width for popups and segmented controls (label left, control right).
+    func controlWidth() -> some View {
+        self.frame(width: 264, alignment: .trailing)
+    }
+
+    /// Hairline separator inset from the leading edge (used by custom rows).
+    func settingsRowTopLine() -> some View {
+        overlay(alignment: .top) {
+            Rectangle().fill(Color.white.opacity(0.10)).frame(height: 0.5).padding(.leading, 14)
+        }
+    }
+}
+
+/// Small uppercase header, optional one-line help, then the card holding the rows.
+private struct SGroup<Content: View>: View {
+    let title: String?
+    let help: String?
+    let danger: Bool
+    let content: Content
+
+    init(_ title: String? = nil, help: String? = nil, danger: Bool = false, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.help = help
+        self.danger = danger
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let title {
+                Text(title.uppercased(with: Locale(identifier: AppLanguage.current == .tr ? "tr" : "en_US")))
+                    .font(BrandFont.text(11, .semibold))
+                    .foregroundColor(danger ? settingsDanger : Color.white.opacity(0.5))
+                    .padding(.leading, 4)
+                    .accessibilityAddTraits(.isHeader)
             }
+            if let help {
+                Text(help)
+                    .font(BrandFont.text(12))
+                    .foregroundColor(settingsHelp)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4)
+            }
+            VStack(spacing: 0) { content }
+                .padding(.top, -0.5)   // hides the first row's separator
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.06)))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(danger ? settingsDanger.opacity(0.45) : Color.white.opacity(0.10), lineWidth: 1))
+        }
+    }
+}
+
+/// ~36 pt row: label (13) with its own help (12) beneath, control trailing.
+private struct SRow<Trailing: View>: View {
+    let label: String
+    let help: String?
+    let trailing: Trailing
+
+    init(_ label: String, help: String? = nil, @ViewBuilder trailing: () -> Trailing) {
+        self.label = label
+        self.help = help
+        self.trailing = trailing()
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label).font(BrandFont.text(13)).fixedSize(horizontal: false, vertical: true)
+                if let help {
+                    Text(help)
+                        .font(BrandFont.text(12))
+                        .foregroundColor(settingsHelp)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 8)
+            trailing
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
+        .frame(minHeight: 36)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .settingsRowTopLine()
+    }
+}
+
+private struct SToggleRow: View {
+    let label: String
+    let help: String?
+    let isOn: Binding<Bool>
+
+    init(_ label: String, help: String? = nil, isOn: Binding<Bool>) {
+        self.label = label
+        self.help = help
+        self.isOn = isOn
+    }
+
+    var body: some View {
+        SRow(label, help: help) {
+            Toggle(label, isOn: isOn).toggleStyle(SilverSwitchStyle())
+        }
+    }
+}
+
+/// Full-width line of secondary text (notes, warnings, empty states).
+private struct SInfoRow: View {
+    let text: String
+    let warning: Bool
+
+    init(_ text: String, warning: Bool = false) {
+        self.text = text
+        self.warning = warning
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if warning {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundColor(settingsSilver)
+            }
+            Text(text)
+                .font(BrandFont.text(12))
+                .foregroundColor(warning ? Color.white.opacity(0.85) : settingsHelp)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .frame(minHeight: 36)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .settingsRowTopLine()
+    }
+}
+
+/// Permission row: status icon + label + help; "Open System Settings" when not granted.
+private struct SStatusRow: View {
+    let label: String
+    let help: String
+    let allowed: Bool
+    let action: () -> Void
+
+    var body: some View {
+        SRow(label, help: help) {
+            if allowed {
+                Label(L("Allowed", "İzin verildi"), systemImage: "checkmark.circle.fill")
+                    .font(BrandFont.text(12))
+                    .foregroundColor(settingsSilver)
+            } else {
+                HStack(spacing: 10) {
+                    Label(L("Not allowed", "İzin verilmedi"), systemImage: "exclamationmark.circle.fill")
+                        .font(BrandFont.text(12))
+                        .foregroundColor(settingsHelp)
+                    Button(L("Open System Settings", "Sistem Ayarları’nı aç"), action: action)
+                        .buttonStyle(SettingsPrimaryButton())
+                }
+            }
+        }
+    }
+}
+
+/// Right-aligned "+ Add app" row closing an app list.
+private struct SAddRow: View {
+    let action: () -> Void
+
+    var body: some View {
+        HStack {
+            Spacer()
+            Button(L("+ Add app", "+ Uygulama ekle"), action: action)
+                .buttonStyle(SettingsButton())
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
+        .frame(minHeight: 36)
+        .settingsRowTopLine()
+    }
+}
+
+/// Silver when on, dark outline when off; unmistakable at a glance.
+private struct SilverSwitchStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button { configuration.isOn.toggle() } label: {
+            ZStack(alignment: configuration.isOn ? .trailing : .leading) {
+                Capsule()
+                    .fill(configuration.isOn ? settingsSilver : Color.white.opacity(0.12))
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(configuration.isOn ? 0 : 0.25), lineWidth: 1))
+                Circle()
+                    .fill(configuration.isOn ? Color(white: 0.10) : Color(white: 0.72))
+                    .padding(3)
+            }
+            .frame(width: 38, height: 22)
+            .animation(.easeOut(duration: 0.12), value: configuration.isOn)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityRepresentation {
+            Toggle(isOn: configuration.$isOn) { configuration.label }
         }
     }
 }
@@ -901,46 +1251,21 @@ private struct LineArtLogo: View {
     }
 }
 
-private struct SettingsCard<Content: View, Header: View, Footer: View>: View {
-    let content: Content
-    let header: Header
-    let footer: Footer
-
-    init(@ViewBuilder content: () -> Content,
-         @ViewBuilder header: () -> Header = { EmptyView() },
-         @ViewBuilder footer: () -> Footer = { EmptyView() }) {
-        self.content = content()
-        self.header = header()
-        self.footer = footer()
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            header.font(BrandFont.text(14, .semibold))
-            content
-            footer
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(15)
-        .background(RoundedRectangle(cornerRadius: 14).fill(Color(white: 0.095)))
-        .overlay(RoundedRectangle(cornerRadius: 14)
-            .strokeBorder(Color(white: 0.188), lineWidth: 1))
-    }
-}
-
-/// Quiet outlined button; the disabled state stays legible (about 3:1 text contrast) but clearly dimmer.
-private struct SettingsRestoreButton: ButtonStyle {
+/// Quiet outlined button; the disabled state stays legible but clearly dimmer.
+private struct SettingsButton: ButtonStyle {
+    var danger = false
     @Environment(\.isEnabled) private var isEnabled
     func makeBody(configuration: Configuration) -> some View {
+        let tint = danger ? settingsDanger : settingsSilver
         configuration.label
-            .font(BrandFont.text(13))
-            .foregroundStyle(isEnabled ? Color(white: 0.92) : Color(white: 0.5))
+            .font(BrandFont.text(12))
+            .foregroundStyle(danger ? settingsDanger : (isEnabled ? Color(white: 0.92) : Color(white: 0.5)))
             .padding(.horizontal, 12)
-            .frame(minWidth: 128, minHeight: 24)
+            .frame(minHeight: 24)
             .background(RoundedRectangle(cornerRadius: 6)
-                .fill(.white.opacity(isEnabled ? (configuration.isPressed ? 0.06 : 0.12) : 0.04)))
+                .fill(.white.opacity(isEnabled ? (configuration.isPressed ? 0.06 : 0.10) : 0.04)))
             .overlay(RoundedRectangle(cornerRadius: 6)
-                .strokeBorder(settingsSilver.opacity(isEnabled ? 0.45 : 0.3), lineWidth: 1))
+                .strokeBorder(tint.opacity(isEnabled ? 0.45 : 0.25), lineWidth: 1))
             .contentShape(Rectangle())
     }
 }
@@ -951,7 +1276,7 @@ private struct SettingsPrimaryButton: ButtonStyle {
             .font(BrandFont.text(12, .semibold))
             .foregroundStyle(.black)
             .padding(.horizontal, 12)
-            .padding(.vertical, 6)
+            .padding(.vertical, 5)
             .background(.white.opacity(configuration.isPressed ? 0.78 : 1), in: Capsule())
     }
 }
@@ -967,68 +1292,59 @@ private struct SnapSettingsPreview: View {
     private var tileGap: CGFloat { CGFloat(gap / 16) * 15 + 2 }
 
     var body: some View {
-        HStack(spacing: 20) {
-            VStack(alignment: .leading, spacing: 7) {
-                Text(L("EDGE DETECTION", "KENAR ALGILAMA")).font(BrandFont.text(10, .semibold))
-                    .foregroundStyle(.secondary)
+        HStack(spacing: 10) {
+            panel(L("Edge detection", "Kenar algılama")) {
                 ZStack(alignment: .leading) {
                     screenFrame
                     RoundedRectangle(cornerRadius: 3)
                         .fill(settingsSilver.opacity(0.28))
-                        .frame(width: edgeWidth, height: 53)
+                        .frame(width: edgeWidth, height: 40)
                         .padding(.leading, 4)
-                    Rectangle().fill(settingsSilver).frame(width: 2, height: 53)
+                    Rectangle().fill(settingsSilver).frame(width: 2, height: 40)
                         .padding(.leading, 4)
                 }
-                .frame(width: 104, height: 64)
             }
-            VStack(alignment: .leading, spacing: 7) {
-                Text(L("WINDOW GAP", "PENCERE BOŞLUĞU")).font(BrandFont.text(10, .semibold))
-                    .foregroundStyle(.secondary)
+            panel(L("Window gap", "Pencere boşluğu")) {
                 ZStack {
                     screenFrame
-                    HStack(spacing: tileGap) {
-                        tile
-                        tile
-                    }
-                    .padding(.horizontal, 7)
-                    .padding(.top, 12)
-                    .padding(.bottom, 6)
+                    HStack(spacing: tileGap) { tile; tile }
+                        .padding(.horizontal, 7).padding(.top, 12).padding(.bottom, 6)
                 }
-                .frame(width: 104, height: 64)
             }
-            VStack(alignment: .leading, spacing: 7) {
-                Text(L("BOTTOM EDGE", "ALT KENAR")).font(BrandFont.text(10, .semibold))
-                    .foregroundStyle(.secondary)
+            panel(L("Bottom edge", "Alt kenar")) {
                 ZStack {
                     screenFrame
                     HStack(spacing: 3) {
                         ForEach(0..<(bottomThirds ? 3 : 0), id: \.self) { _ in tile }
                     }
-                    .padding(.horizontal, 7)
-                    .padding(.top, 12)
-                    .padding(.bottom, 6)
+                    .padding(.horizontal, 7).padding(.top, 12).padding(.bottom, 6)
                 }
-                .frame(width: 104, height: 64)
             }
-            Spacer(minLength: 0)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(settingsSilver.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L("Snapping preview", "Yerleştirme önizlemesi"))
     }
 
+    private func panel<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(BrandFont.text(12, .medium)).lineLimit(1).minimumScaleFactor(0.85)
+            content().frame(height: 56)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.06)))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.white.opacity(0.10), lineWidth: 1))
+    }
+
     private var screenFrame: some View {
         RoundedRectangle(cornerRadius: 6)
-            .fill(Color(nsColor: .windowBackgroundColor))
+            .fill(Color(white: 0.13))
             .overlay(alignment: .top) {
-                RoundedRectangle(cornerRadius: 1).fill(Color.secondary.opacity(0.28))
+                RoundedRectangle(cornerRadius: 1).fill(Color.white.opacity(0.18))
                     .frame(height: 4).padding(.horizontal, 5).padding(.top, 4)
             }
             .overlay(RoundedRectangle(cornerRadius: 6)
-                .strokeBorder(Color.secondary.opacity(0.35), lineWidth: 1))
+                .strokeBorder(Color.white.opacity(0.22), lineWidth: 1))
     }
 
     private var tile: some View {
@@ -1050,24 +1366,22 @@ private struct SwitcherSettingsPreview: View {
                 .frame(width: 30)
             ForEach(0..<3, id: \.self) { index in
                 RoundedRectangle(cornerRadius: 7)
-                    .fill(index == 0 ? settingsSilver.opacity(0.28) : Color.secondary.opacity(0.12))
+                    .fill(index == 0 ? settingsSilver.opacity(0.28) : Color.white.opacity(0.08))
                     .overlay(RoundedRectangle(cornerRadius: 7)
-                        .strokeBorder(index == 0 ? settingsSilver : Color.secondary.opacity(0.3),
+                        .strokeBorder(index == 0 ? settingsSilver : Color.white.opacity(0.2),
                                       lineWidth: index == 0 ? 1.5 : 1))
                     .overlay {
                         Image(systemName: ["rectangle.on.rectangle", "doc.text", "safari"][index])
                             .font(BrandFont.text(15))
-                            .foregroundStyle(index == 0 ? settingsSilver : Color.secondary)
+                            .foregroundStyle(index == 0 ? settingsSilver : settingsHelp)
                     }
                     .frame(width: 58 * size.scale, height: 42 * size.scale)
             }
             Spacer(minLength: 0)
-            Text(size.title).font(BrandFont.text(10)).foregroundStyle(.secondary)
+            Text(size.title).font(BrandFont.text(12)).foregroundStyle(settingsHelp)
         }
         .frame(maxWidth: .infinity)
-        .frame(height: 70)
-        .padding(.horizontal, 12)
-        .background(settingsSilver.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+        .frame(height: 64)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L("Window switcher size preview: \(size.title)", "Pencere değiştirici boyut önizlemesi: \(size.title)"))
     }
