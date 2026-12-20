@@ -251,7 +251,14 @@ final class OnboardingVisibility: ObservableObject {
     @Published var loginError: String?
     @Published var welcome = false
     var welcomeStart = Date()
-    init(step: Int, welcome: Bool = false) { self.step = step; self.welcome = welcome }
+    init(step: Int, welcome: Bool = false) {
+        self.step = step; self.welcome = welcome
+        // Middle-button scrolling starts off in setup; the user turns it on here if they want it.
+        if UserDefaults.standard.object(forKey: "middleScrollEnabled") == nil {
+            Settings.shared.middleScrollEnabled = false
+            middleScroll = false
+        }
+    }
     func refresh() {
         let newTrusted = Permissions.isTrusted
         let newRecording = CGPreflightScreenCaptureAccess()

@@ -2,7 +2,7 @@
 
 ## Yayınlanmamış
 
-- Kurulumda "Tercihlerini belirle" adımına Orta tuşla kaydırma anahtarı eklendi (varsayılan açık); altında nerede çalıştığını, oyun/tasarım/3B uygulamalarında kendiliğinden kapalı olduğunu ve Ayarlar'dan nasıl kapatılacağını anlatan kısa not var.
+- Kurulumda "Tercihlerini belirle" adımına Orta tuşla kaydırma anahtarı eklendi (varsayılan kapalı); altında nerede çalıştığını, oyun/tasarım/3B uygulamalarında kendiliğinden kapalı olduğunu ve Ayarlar'dan nasıl kapatılacağını anlatan kısa not var.
 
 ## 0.7.8 — Yeni Ayarlar ve menü
 
