@@ -17,7 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         drag = DragController(settings: settings)
         menuBar = MenuBarController(settings: settings, drag: drag)
-        menuBar.canPlace = { [weak self] pid in self?.keyboardTiling?.canPlaceFocusedWindow(pid: pid) ?? false }
+        menuBar.canPlace = { [weak self] pid in self?.keyboardTiling?.canPlace(pid: pid) ?? false }
         menuBar.place = { [weak self] pid, zone in self?.keyboardTiling?.placeFocusedWindow(pid: pid, zone: zone) != nil }
         pauseController = PauseController(settings: settings)
         if !OnboardingWindowController.shared.isNeeded { windowSwitcher = WindowSwitcher() }

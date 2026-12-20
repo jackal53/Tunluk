@@ -120,18 +120,16 @@ final class KeyboardTilingController {
 
     @discardableResult
     func placeFocusedWindow(pid: pid_t, zone: SnapZone, pair: Bool = false) -> PlacedWindow? {
-        guard let focused = focusedWindow(pid: pid), let focusedID = windowID(of: focused),
+        guard drag.canPlaceFromKeyboard(pid: pid),
+              let focused = focusedWindow(pid: pid), let focusedID = windowID(of: focused),
               let frame = focused.frame else { return nil }
         let display = Geometry.display(at: CGPoint(x: frame.midX, y: frame.midY), in: DisplayManager.displays())
         guard drag.placeFromKeyboard(focused, id: focusedID, zone: zone, pair: pair) else { return nil }
         return PlacedWindow(id: focusedID, display: display)
     }
 
-    /// True when the app has a focused window Tunluk can place (not full screen, visible).
-    func canPlaceFocusedWindow(pid: pid_t) -> Bool {
-        guard let focused = focusedWindow(pid: pid) else { return false }
-        return windowID(of: focused) != nil
-    }
+    /// Cheap check (no Accessibility calls): Tunluk runs, not Tunluk itself, app not excluded.
+    func canPlace(pid: pid_t) -> Bool { drag.canPlaceFromKeyboard(pid: pid) }
 
     private func focusedWindow(pid: pid_t) -> AXWindow? {
         let app = AXUIElementCreateApplication(pid)

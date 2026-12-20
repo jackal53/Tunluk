@@ -37,13 +37,6 @@ final class MenuStateTests: XCTestCase {
         XCTAssertTrue(MenuState.pauseExpired(pausedUntil: now.addingTimeInterval(-60), now: now))
     }
 
-    func testSecondsUntilResume() {
-        let now = date(2026, 12, 20, 14, 30)
-        XCTAssertNil(MenuState.secondsUntilResume(pausedUntil: nil, now: now))
-        XCTAssertEqual(MenuState.secondsUntilResume(pausedUntil: now.addingTimeInterval(90), now: now), 90)
-        XCTAssertEqual(MenuState.secondsUntilResume(pausedUntil: now.addingTimeInterval(-5), now: now), 0)
-    }
-
     func testStatus() {
         let now = date(2026, 12, 20, 14, 30)
         let later = now.addingTimeInterval(600)
@@ -82,12 +75,28 @@ final class MenuStateTests: XCTestCase {
     }
 
     func testTurkishDativeSuffix() {
-        XCTAssertEqual(MenuState.turkishDativeSuffix(minute: 30), "a")
-        XCTAssertEqual(MenuState.turkishDativeSuffix(minute: 0), "a")
-        XCTAssertEqual(MenuState.turkishDativeSuffix(minute: 20), "ye")
-        XCTAssertEqual(MenuState.turkishDativeSuffix(minute: 15), "e")
-        XCTAssertEqual(MenuState.turkishDativeSuffix(minute: 6), "ya")
-        XCTAssertEqual(MenuState.turkishDativeSuffix(minute: 47), "ye")
-        XCTAssertEqual(MenuState.turkishDativeSuffix(minute: 59), "a")
+        XCTAssertEqual(MenuState.turkishDativeSuffix(hour: 14, minute: 30), "a")
+        XCTAssertEqual(MenuState.turkishDativeSuffix(hour: 14, minute: 20), "ye")
+        XCTAssertEqual(MenuState.turkishDativeSuffix(hour: 14, minute: 15), "e")
+        XCTAssertEqual(MenuState.turkishDativeSuffix(hour: 9, minute: 6), "ya")
+        XCTAssertEqual(MenuState.turkishDativeSuffix(hour: 9, minute: 47), "ye")
+        XCTAssertEqual(MenuState.turkishDativeSuffix(hour: 9, minute: 59), "a")
+    }
+
+    func testTurkishDativeSuffixOnTheHour() {
+        XCTAssertEqual(MenuState.turkishDativeSuffix(hour: 13, minute: 0), "e")
+        XCTAssertEqual(MenuState.turkishDativeSuffix(hour: 14, minute: 0), "e")
+        XCTAssertEqual(MenuState.turkishDativeSuffix(hour: 16, minute: 0), "ya")
+        XCTAssertEqual(MenuState.turkishDativeSuffix(hour: 20, minute: 0), "ye")
+        XCTAssertEqual(MenuState.turkishDativeSuffix(hour: 10, minute: 0), "a")
+        XCTAssertEqual(MenuState.turkishDativeSuffix(hour: 9, minute: 0), "a")
+        XCTAssertEqual(MenuState.turkishDativeSuffix(hour: 12, minute: 0), "ye")
+        XCTAssertEqual(MenuState.turkishDativeSuffix(hour: 21, minute: 0), "e")
+    }
+
+    func testTurkishUntilPhrase() {
+        XCTAssertEqual(MenuState.turkishUntilPhrase(time: "14:30", hour: 14, minute: 30), "14:30'a kadar")
+        XCTAssertEqual(MenuState.turkishUntilPhrase(time: "14:00", hour: 14, minute: 0), "14:00'e kadar")
+        XCTAssertEqual(MenuState.turkishUntilPhrase(time: "00:00", hour: 0, minute: 0), "gece yarısına kadar")
     }
 }

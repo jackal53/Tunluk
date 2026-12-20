@@ -8,7 +8,6 @@ public enum TunlukStatus: Equatable, Sendable {
 }
 
 public struct MenuLayoutState: Equatable, Sendable {
-    public let status: TunlukStatus
     public let showsAccessibilityWarning: Bool
     public let showsAppSection: Bool
     public let showsPause: Bool
@@ -28,7 +27,6 @@ public enum MenuState {
         let s = status(enabled: enabled, pausedUntil: pausedUntil, now: now)
         let active = s == .active
         return MenuLayoutState(
-            status: s,
             showsAccessibilityWarning: !accessibilityGranted,
             showsAppSection: active && accessibilityGranted && hasTargetApp,
             showsPause: active,
@@ -52,20 +50,27 @@ public enum MenuState {
         return now >= until
     }
 
-    /// Seconds until the pause ends (nil when there is none), never negative.
-    public static func secondsUntilResume(pausedUntil: Date?, now: Date) -> TimeInterval? {
-        pausedUntil.map { max(0, $0.timeIntervalSince(now)) }
+    /// Turkish dative suffix ("a"/"e"/"ya"/"ye") for the last spoken word of a clock time:
+    /// the minute when it is not zero (14:30 -> "otuz" -> a), otherwise the hour (14:00 -> "on dört" -> e).
+    public static func turkishDativeSuffix(hour: Int, minute: Int) -> String {
+        let h = ((hour % 24) + 24) % 24
+        let m = ((minute % 60) + 60) % 60
+        let units: [Int: String] = [1: "e", 2: "ye", 3: "e", 4: "e", 5: "e", 6: "ya", 7: "ye", 8: "e", 9: "a"]
+        if m != 0 {
+            if m % 10 == 0 { return [10: "a", 20: "ye", 30: "a", 40: "a", 50: "ye"][m] ?? "a" }
+            return units[m % 10] ?? "e"
+        }
+        switch h {
+        case 0: return "a"                  // sıfır
+        case 10: return "a"                 // on
+        case 20: return "ye"                // yirmi
+        default: return units[h % 10] ?? "e"   // 1-9, 11-19 (on bir...), 21-23 (yirmi bir...)
+        }
     }
 
-    /// Turkish dative suffix ("a"/"e"/"ya"/"ye") for a spoken clock time such as 14:30 -> "otuz" -> "a".
-    /// The last spoken word is the minute (or "sıfır" for :00).
-    public static func turkishDativeSuffix(minute: Int) -> String {
-        let m = ((minute % 60) + 60) % 60
-        if m == 0 { return "a" }            // sıfır
-        if m % 10 == 0 {                    // on, yirmi, otuz, kırk, elli
-            return [10: "a", 20: "ye", 30: "a", 40: "a", 50: "ye"][m] ?? "a"
-        }
-        // bir e, iki ye, üç e, dört e, beş e, altı ya, yedi ye, sekiz e, dokuz a
-        return [1: "e", 2: "ye", 3: "e", 4: "e", 5: "e", 6: "ya", 7: "ye", 8: "e", 9: "a"][m % 10] ?? "e"
+    /// "14:30'a kadar" / "gece yarısına kadar" for a pause end, Turkish.
+    public static func turkishUntilPhrase(time: String, hour: Int, minute: Int) -> String {
+        if hour == 0 && minute == 0 { return "gece yarısına kadar" }
+        return "\(time)'\(turkishDativeSuffix(hour: hour, minute: minute)) kadar"
     }
 }

@@ -15,6 +15,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private var activeOnlyItems: [NSMenuItem] = []
     private var appSectionItems: [NSMenuItem] = []
     private var inactiveOnlyItems: [NSMenuItem] = []
+    private var pauseSeparator: NSMenuItem?
 
     init(settings: Settings, drag: DragController) {
         self.settings = settings
@@ -86,7 +87,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let front = NSWorkspace.shared.frontmostApplication
         target = (front == nil || front?.processIdentifier == ProcessInfo.processInfo.processIdentifier) ? nil : front
         menu.removeAllItems()
-        activeOnlyItems = []; appSectionItems = []; inactiveOnlyItems = []
+        activeOnlyItems = []; appSectionItems = []; inactiveOnlyItems = []; pauseSeparator = nil
 
         let trusted = Permissions.isTrusted
         let headerView = StatusHeaderView(version: Self.versionString) { [weak self] on in
@@ -100,7 +101,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         headerItem.view = headerView
         menu.addItem(headerItem)
 
-        if !trusted {
+        let layout = MenuState.layout(enabled: settings.enabled, pausedUntil: settings.pausedUntil, now: Date(),
+                                      accessibilityGranted: trusted, hasTargetApp: target != nil)
+        if layout.showsAccessibilityWarning {
             let w = item(L("Accessibility permission needed…", "Erişilebilirlik izni gerekli…"),
                          #selector(openAccessibility), symbol: "exclamationmark.triangle.fill", tint: .systemOrange)
             menu.addItem(w)
@@ -118,7 +121,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             let titleItem = Self.sectionHeader(name)
             menu.addItem(titleItem); appSectionItems.append(titleItem)
 
-            let hasWindow = canPlace(app.processIdentifier)
+            let hasWindow = canPlace(app.processIdentifier)   // cheap: no Accessibility calls while the menu builds
             let placeItem = NSMenuItem(title: L("Place", "Yerleştir"), action: nil, keyEquivalent: "")
             placeItem.image = Self.symbol("rectangle.split.2x1")
             placeItem.submenu = placeMenu(enabled: hasWindow)
@@ -134,6 +137,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
         let pauseSep = NSMenuItem.separator()
         menu.addItem(pauseSep)
+        pauseSeparator = pauseSep
         let pauseItem = NSMenuItem(title: L("Pause", "Duraklat"), action: nil, keyEquivalent: "")
         pauseItem.image = Self.symbol("pause.circle")
         let pauseMenu = NSMenu()
@@ -165,6 +169,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         for i in appSectionItems { i.isHidden = !l.showsAppSection }
         for i in activeOnlyItems { i.isHidden = !l.showsPause }
         for i in inactiveOnlyItems { i.isHidden = !l.showsResume }
+        pauseSeparator?.isHidden = !(l.showsPause || l.showsResume)
     }
 
     private static var versionString: String {
@@ -280,7 +285,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     @objc private func placeZone(_ sender: NSMenuItem) {
         guard let app = target, let raw = sender.representedObject as? String, let zone = SnapZone(rawValue: raw) else { return }
-        _ = place(app.processIdentifier, zone)
+        if !place(app.processIdentifier, zone) { NSSound.beep() }
     }
 
     #if tunluk_dev
@@ -311,8 +316,10 @@ final class StatusHeaderView: NSView {
     init(version: String, onToggle: @escaping (Bool) -> Void) {
         self.version = version
         self.onToggle = onToggle
-        super.init(frame: NSRect(x: 0, y: 0, width: 280, height: 52))
+        super.init(frame: NSRect(x: 0, y: 0, width: 320, height: 52))
         autoresizingMask = [.width]
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
 
         logo.image = NSApp.applicationIconImage
         logo.imageScaling = .scaleProportionallyUpOrDown
@@ -322,15 +329,15 @@ final class StatusHeaderView: NSView {
 
         name.font = BrandFont.nativeWordmark(14)
         name.textColor = .labelColor
-        name.frame = NSRect(x: 52, y: 27, width: 160, height: 18)
+        name.frame = NSRect(x: 52, y: 27, width: 320 - 52 - 16 - 38 - 8, height: 18)
         addSubview(name)
 
         sub.font = .systemFont(ofSize: 11.5)
         sub.lineBreakMode = .byTruncatingTail
-        sub.frame = NSRect(x: 52, y: 9, width: 168, height: 16)
+        sub.frame = NSRect(x: 52, y: 9, width: 320 - 52 - 16 - 38 - 8, height: 16)
         addSubview(sub)
 
-        toggle.frame = NSRect(x: 280 - 16 - 38, y: 15, width: 38, height: 22)
+        toggle.frame = NSRect(x: 320 - 16 - 38, y: 15, width: 38, height: 22)
         toggle.autoresizingMask = [.minXMargin]
         toggle.target = self
         toggle.action = #selector(flipped)
@@ -370,14 +377,17 @@ final class StatusHeaderView: NSView {
             f.locale = Locale(identifier: AppLanguage.current == .tr ? "tr_TR" : "en_US")
             let time = f.string(from: until)
             let minute = Calendar.current.component(.minute, from: until)
-            let until = AppLanguage.current == .tr
-                ? "\(time)'\(MenuState.turkishDativeSuffix(minute: minute)) kadar" : "until \(time)"
+            let hour = Calendar.current.component(.hour, from: until)
+            let untilText = AppLanguage.current == .tr
+                ? MenuState.turkishUntilPhrase(time: time, hour: hour, minute: minute)
+                : (hour == 0 && minute == 0 ? "until midnight" : "until \(time)")
             text.append(dot(.systemOrange))
-            text.append(NSAttributedString(string: " " + L("Paused", "Duraklatıldı") + " · " + until, attributes: secondary))
+            text.append(NSAttributedString(string: " " + L("Paused", "Duraklatıldı") + " · " + untilText, attributes: secondary))
         case .disabled:
             text.append(dot(.tertiaryLabelColor))
             text.append(NSAttributedString(string: " " + L("Off", "Kapalı"), attributes: secondary))
         }
         sub.attributedStringValue = text
+        setAccessibilityLabel("Tunluk, " + text.string.replacingOccurrences(of: "●", with: "").trimmingCharacters(in: .whitespaces))
     }
 }
