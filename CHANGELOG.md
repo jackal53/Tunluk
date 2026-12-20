@@ -1,6 +1,6 @@
 # Changelog
 
-## Yayınlanmamış
+## 0.7.9 — Kurulum ve açık görünüm
 
 - Ayarlar sistemin açık/koyu görünümünü izliyor. Kurulum varsayılan koyu; sağ üstteki güneş/ay düğmesiyle açık yapılabilir. Kurulum ekranlarında her şey köşe çizgilerinin içinde. README görselleri GitHub açık temasına da uyuyor.
 - Kurulumda "Tercihlerini belirle" adımına Orta tuşla kaydırma anahtarı eklendi (varsayılan kapalı); altında nerede çalıştığını, oyun/tasarım/3B uygulamalarında kendiliğinden kapalı olduğunu ve Ayarlar'dan nasıl kapatılacağını anlatan kısa not var.
