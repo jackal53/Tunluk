@@ -836,6 +836,10 @@ struct SettingsView: View {
                         .controlWidth()
                     }
                     .dimmed(vm.switcherStyle != .thumbnails)
+                    if vm.switcherStyle == .thumbnails {
+                        SwitcherSettingsPreview(size: vm.switcherSize)
+                            .padding(.horizontal, 14).padding(.vertical, 8)
+                    }
                 }
 
                 SGroup(L("Which windows", "Hangi pencereler")) {
@@ -859,8 +863,6 @@ struct SettingsView: View {
                 }
 
                 SGroup(L("Preview", "Önizleme")) {
-                    SwitcherSettingsPreview(size: vm.switcherSize)
-                        .padding(.horizontal, 14).padding(.vertical, 10)
                     SToggleRow(L("Enlarge selected window preview", "Seçili pencere önizlemesini büyüt"),
                                help: L("As you press Tab, the selected window’s preview expands in place. The background may appear blurred.",
                                        "Açıkken Tab ile gezerken seçili pencerenin görüntüsü yerinde büyütülür; arka plan bulanık görünebilir."),
@@ -895,6 +897,9 @@ struct SettingsView: View {
                            help: L("Applies to macOS tiling. Tunluk has its own window gap setting.",
                                    "macOS’in kendi döşeme düzeni içindir; Tunluk’un pencere boşluğundan ayrıdır."),
                            isOn: Binding(get: { vm.tiledMargins }, set: { vm.setTiledMargins($0) }))
+                TilingMarginsPreview(margins: vm.tiledMargins)
+                    .padding(.horizontal, 14).padding(.vertical, 12)
+                    .settingsRowTopLine()
             }
 
             if #available(macOS 26, *) {
@@ -911,14 +916,8 @@ struct SettingsView: View {
                             if !editing { vm.applyCornerRadius() }
                         })
                         .accessibilityLabel(Text(L("Window corner radius", "Pencere köşe yuvarlaklığı")))
-                        // Live preview: a corner drawn with the chosen radius, 1 pt = 1 pt.
-                        RoundedRectangle(cornerRadius: vm.cornerRadiusValue.rounded(), style: .continuous)
-                            .fill(settingsSilver.opacity(0.18))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: vm.cornerRadiusValue.rounded(), style: .continuous)
-                                    .stroke(settingsSilver.opacity(0.8), lineWidth: 1.5)
-                            )
-                            .frame(width: 72, height: 52)
+                        // Live preview: a small window whose corners follow the chosen radius (1 pt = 1 pt).
+                        CornerRadiusPreview(radius: vm.cornerRadiusValue.rounded())
                             .opacity(vm.cornerRadiusCustomized || vm.draggingRadius ? 1 : 0.4)
                     }
                     .padding(.horizontal, 14).padding(.vertical, 10)
@@ -1358,31 +1357,118 @@ private struct SnapSettingsPreview: View {
 private struct SwitcherSettingsPreview: View {
     let size: SwitcherSize
 
+    // A miniature of the real switcher panel: window thumbnails at their own proportions, first one selected.
+    private let windows: [(w: CGFloat, h: CGFloat, title: String)] = [
+        (64, 42, "Safari"), (34, 42, "Notes"), (56, 42, "Finder"), (48, 42, "Mail")
+    ]
+
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "command")
-                .font(BrandFont.text(15, .medium))
-                .foregroundStyle(settingsSilver)
-                .frame(width: 30)
-            ForEach(0..<3, id: \.self) { index in
-                RoundedRectangle(cornerRadius: 7)
-                    .fill(index == 0 ? settingsSilver.opacity(0.28) : Color.white.opacity(0.08))
-                    .overlay(RoundedRectangle(cornerRadius: 7)
-                        .strokeBorder(index == 0 ? settingsSilver : Color.white.opacity(0.2),
-                                      lineWidth: index == 0 ? 1.5 : 1))
-                    .overlay {
-                        Image(systemName: ["rectangle.on.rectangle", "doc.text", "safari"][index])
-                            .font(BrandFont.text(15))
-                            .foregroundStyle(index == 0 ? settingsSilver : settingsHelp)
-                    }
-                    .frame(width: 58 * size.scale, height: 42 * size.scale)
+        let k = size.scale
+        HStack(alignment: .bottom, spacing: 8 * k) {
+            ForEach(windows.indices, id: \.self) { i in
+                let selected = i == 0
+                VStack(spacing: 4 * k) {
+                    MiniWindow(selected: selected)
+                        .frame(width: windows[i].w * k, height: windows[i].h * k)
+                    Text(windows[i].title)
+                        .font(BrandFont.text(8 * k))
+                        .foregroundStyle(selected ? settingsSilver : settingsHelp)
+                        .lineLimit(1)
+                }
+                .padding(4 * k)
+                .background(RoundedRectangle(cornerRadius: 6 * k)
+                    .fill(selected ? Color.white.opacity(0.12) : .clear))
             }
-            Spacer(minLength: 0)
-            Text(size.title).font(BrandFont.text(12)).foregroundStyle(settingsHelp)
         }
+        .padding(.horizontal, 12 * k).padding(.vertical, 9 * k)
+        .background(RoundedRectangle(cornerRadius: 12 * k).fill(Color.black.opacity(0.55)))
+        .overlay(RoundedRectangle(cornerRadius: 12 * k).strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5))
         .frame(maxWidth: .infinity)
-        .frame(height: 64)
+        .frame(height: 104)
+        .animation(.easeOut(duration: 0.2), value: size)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L("Window switcher size preview: \(size.title)", "Pencere değiştirici boyut önizlemesi: \(size.title)"))
+    }
+
+    private struct MiniWindow: View {
+        let selected: Bool
+        var body: some View {
+            VStack(spacing: 0) {
+                HStack(spacing: 2) {
+                    ForEach(0..<3, id: \.self) { _ in Circle().fill(Color.white.opacity(0.25)).frame(width: 3, height: 3) }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 3).frame(height: 7)
+                .background(Color.white.opacity(0.10))
+                Rectangle().fill(Color.white.opacity(selected ? 0.16 : 0.07))
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 3))
+            .overlay(RoundedRectangle(cornerRadius: 3)
+                .strokeBorder(selected ? settingsSilver : Color.white.opacity(0.15), lineWidth: selected ? 1.2 : 0.5))
+        }
+    }
+}
+
+// MARK: - macOS System previews
+
+/// Two windows tiled side by side on a mini screen; the gap and inset spring open and closed with the toggle.
+private struct TilingMarginsPreview: View {
+    let margins: Bool
+
+    var body: some View {
+        let gap: CGFloat = margins ? 8 : 0
+        HStack(spacing: gap) {
+            MiniAppWindow(radius: margins ? 5 : 2)
+            MiniAppWindow(radius: margins ? 5 : 2)
+        }
+        .padding(gap)
+        .frame(width: 220, height: 112)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.45)))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5))
+        .frame(maxWidth: .infinity)
+        .animation(.spring(response: 0.42, dampingFraction: 0.78), value: margins)
+        .accessibilityHidden(true)
+    }
+}
+
+/// A miniature window whose corner radius springs to the slider value.
+private struct CornerRadiusPreview: View {
+    let radius: CGFloat
+
+    var body: some View {
+        MiniAppWindow(radius: radius, prominent: true)
+            .frame(width: 96, height: 68)
+            .animation(.spring(response: 0.32, dampingFraction: 0.72), value: radius)
+            .accessibilityHidden(true)
+    }
+}
+
+private struct MiniAppWindow: View {
+    var radius: CGFloat
+    var prominent = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        VStack(spacing: 0) {
+            HStack(spacing: 3) {
+                Circle().fill(Color(red: 1, green: 0.37, blue: 0.34).opacity(0.85))
+                Circle().fill(Color(red: 1, green: 0.74, blue: 0.18).opacity(0.85))
+                Circle().fill(Color(red: 0.16, green: 0.79, blue: 0.25).opacity(0.85))
+                Spacer(minLength: 0)
+            }
+            .frame(height: 5)
+            .padding(.horizontal, max(5, radius * 0.45)).padding(.vertical, 4)
+            .background(Color.white.opacity(0.10))
+            VStack(alignment: .leading, spacing: 4) {
+                Capsule().fill(Color.white.opacity(0.14)).frame(height: 3)
+                Capsule().fill(Color.white.opacity(0.10)).frame(width: 30, height: 3)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, max(6, radius * 0.45)).padding(.top, 6)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.white.opacity(prominent ? 0.08 : 0.06))
+        }
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(settingsSilver.opacity(prominent ? 0.7 : 0.35), lineWidth: prominent ? 1.2 : 0.75))
     }
 }
