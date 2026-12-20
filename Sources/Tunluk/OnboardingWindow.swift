@@ -245,6 +245,9 @@ final class OnboardingVisibility: ObservableObject {
     @Published var switcher = Settings.shared.switcherEnabled {
         didSet { Settings.shared.switcherEnabled = switcher }
     }
+    @Published var middleScroll = Settings.shared.middleScrollEnabled {
+        didSet { Settings.shared.middleScrollEnabled = middleScroll }
+    }
     @Published var loginError: String?
     @Published var welcome = false
     var welcomeStart = Date()
@@ -555,6 +558,15 @@ private struct OnboardingView: View {
                 Rectangle().fill(Silver.base.opacity(0.18)).frame(height: 1)
                 Toggle(L("Use the window switcher", "Pencere değiştiriciyi kullan"), isOn: $state.switcher)
                     .toggleStyle(OnboardingTrailingSwitchStyle())
+                Rectangle().fill(Silver.base.opacity(0.18)).frame(height: 1)
+                VStack(alignment: .leading, spacing: 7) {
+                    Toggle(L("Middle-button scrolling", "Orta tuşla kaydırma"), isOn: $state.middleScroll)
+                        .toggleStyle(OnboardingTrailingSwitchStyle())
+                    Text(L("Hold the middle mouse button and move to scroll. Works in browsers, documents and most apps. Turned off automatically in games, design and 3D apps. You can turn it off for any app later in Settings → Middle-button scrolling.",
+                           "Orta tuşa basılı tutup fareyi oynatarak kaydır. Tarayıcılarda, belgelerde ve çoğu uygulamada çalışır. Oyunlarda, tasarım ve 3B programlarında kendiliğinden kapalıdır. İstemediğin uygulamada daha sonra Ayarlar → Orta tuşla kaydırma’dan kapatabilirsin."))
+                        .font(BrandFont.text(11)).foregroundStyle(Silver.mid)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if let error = state.loginError { Text(error).font(BrandFont.text(10)).foregroundStyle(Silver.mid) }
             }
             .tint(Silver.base).foregroundStyle(Silver.white.opacity(0.92))

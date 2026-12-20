@@ -1,5 +1,9 @@
 # Changelog
 
+## Yayınlanmamış
+
+- Kurulumda "Tercihlerini belirle" adımına Orta tuşla kaydırma anahtarı eklendi (varsayılan açık); altında nerede çalıştığını, oyun/tasarım/3B uygulamalarında kendiliğinden kapalı olduğunu ve Ayarlar'dan nasıl kapatılacağını anlatan kısa not var.
+
 ## 0.7.8 — Yeni Ayarlar ve menü
 
 - Menü çubuğu menüsü yeniden yapıldı: logolu durum başlığı ve açma/kapama anahtarı (menü kapanmadan canlı güncellenir), öndeki uygulamanın penceresini yarım/köşe/tam ekran/ortaya yerleştiren "Yerleştir" alt menüsü, uygulama bazında "için kapat", süreli "Duraklat" (1 saat / yarına kadar; uyandırmada ve açılışta da kontrol edilir) ve "Şimdi devam et". Menüden "Tunluk Hakkında" kaldırıldı (Ayarlar'da var). Duraklatılmış ya da izin eksikken menü çubuğu simgesinde küçük nokta görünür.
