@@ -660,7 +660,8 @@ struct SettingsView: View {
             }
 
             SGroup(L("Gap & layout", "Boşluk ve düzen")) {
-                SRow(L("Window gap", "Pencere boşluğu")) {
+                SRow(L("Window gap", "Pencere boşluğu"),
+                     help: L("Only for windows Tunluk places.", "Yalnız Tunluk ile yerleşen pencereler için.")) {
                     HStack(spacing: 10) {
                         Slider(value: $vm.gap, in: 0...16, step: 2)
                             .accessibilityLabel(Text(L("Window gap", "Pencere boşluğu")))
@@ -893,9 +894,9 @@ struct SettingsView: View {
             }
 
             SGroup(L("Tiling", "Döşeme")) {
-                SToggleRow(L("macOS tiling margins", "macOS döşeme kenar boşlukları"),
-                           help: L("Applies to macOS tiling. Tunluk has its own window gap setting.",
-                                   "macOS’in kendi döşeme düzeni içindir; Tunluk’un pencere boşluğundan ayrıdır."),
+                SToggleRow(L("Gaps in macOS tiling", "macOS döşemesinde boşluk"),
+                           help: L("For windows tiled with the green button or macOS’s own tiling. Windows you drag with Tunluk use Window gap on the Snapping page.",
+                                   "Yeşil düğmeyle ya da macOS’in kendi döşemesiyle yerleşen pencereler için. Tunluk ile sürüklediklerinde Yerleştirme’deki Pencere boşluğu geçerli."),
                            isOn: Binding(get: { vm.tiledMargins }, set: { vm.setTiledMargins($0) }))
                 TilingMarginsPreview(margins: vm.tiledMargins)
                     .padding(.horizontal, 14).padding(.vertical, 12)
