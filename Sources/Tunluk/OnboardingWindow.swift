@@ -22,6 +22,11 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         UserDefaults.standard.removeObject(forKey: Self.stepKey)
         NotificationCenter.default.post(name: Self.finishedNotification, object: nil)
     }
+    /// Setup is dark by default; the sun/moon button in the header switches it to light.
+    static let lightKey = "onboardingLight"
+    func applyAppearance() {
+        window?.appearance = NSAppearance(named: UserDefaults.standard.bool(forKey: Self.lightKey) ? .aqua : .darkAqua)
+    }
     func showIfNeeded() { if isNeeded { show() } }
     func show() {
         if window == nil {
@@ -37,6 +42,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
             w.center()
             window = w
         }
+        applyAppearance()
         if window?.isVisible != true {
             let saved = UserDefaults.standard.integer(forKey: Self.stepKey)
             let resume = isNeeded && (4...7).contains(saved) ? saved : 0
@@ -278,6 +284,7 @@ final class OnboardingVisibility: ObservableObject {
 
 private struct OnboardingView: View {
     @AppStorage("appLanguage") private var language = AppLanguage.en.rawValue
+    @AppStorage(OnboardingWindowController.lightKey) private var light = false
     @StateObject private var state: OnboardingState
     @ObservedObject private var visibility = OnboardingVisibility.shared
     private let debug: Bool
@@ -435,6 +442,18 @@ private struct OnboardingView: View {
                     LogoLineArt().stroke(Silver.base, lineWidth: 1).frame(width: 22, height: 22).accessibilityHidden(true)
                     Text("Tunluk").font(BrandFont.wordmark(13)).foregroundStyle(Silver.white)
                     Spacer()
+                    Button {
+                        light.toggle()
+                        OnboardingWindowController.shared.applyAppearance()
+                    } label: {
+                        Image(systemName: light ? "moon" : "sun.max")
+                            .font(.system(size: 12, weight: .regular)).foregroundStyle(Silver.mid)
+                            .frame(width: 22, height: 22).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(light ? L("Dark appearance", "Koyu görünüm") : L("Light appearance", "Açık görünüm"))
+                    .accessibilityLabel(light ? L("Dark appearance", "Koyu görünüm") : L("Light appearance", "Açık görünüm"))
+                    .padding(.trailing, 14)
                     Text(L("SETUP", "KURULUM")).font(BrandFont.text(10, .medium)).tracking(3.2).foregroundStyle(Silver.mid)
                         .padding(.trailing, -3)
                 }
@@ -445,6 +464,7 @@ private struct OnboardingView: View {
             }
             .padding(.horizontal, 48).padding(.top, 62).padding(.bottom, 48)
         }
+        .id(light)   // redraw the canvas background with the new appearance
     }
     private var welcomeScreen: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: debug || reduceMotion || !visibility.visible)) { context in
