@@ -25,7 +25,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
     func showIfNeeded() { if isNeeded { show() } }
     func show() {
         if window == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 548),
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 566),
                              styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
                              backing: .buffered, defer: false)
             w.title = "Tunluk"
@@ -41,9 +41,9 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
             let saved = UserDefaults.standard.integer(forKey: Self.stepKey)
             let resume = isNeeded && (4...7).contains(saved) ? saved : 0
             let host = NSHostingController(rootView: OnboardingView(initialStep: resume))
-            host.sizingOptions = []          // keep the 760x548 frame; the view itself covers the titlebar
+            host.sizingOptions = []          // keep the 760x566 frame; the view itself covers the titlebar
             window?.contentViewController = host
-            window?.setContentSize(NSSize(width: 760, height: 548))
+            window?.setContentSize(NSSize(width: 760, height: 566))
         }
         if let window, !window.isVisible { centerExactly(window) }
         NSApp.activate(ignoringOtherApps: true)
@@ -304,7 +304,7 @@ private struct OnboardingView: View {
         }
         .id(language)
         .font(BrandFont.text(13))
-        .frame(width: 760, height: 548)
+        .frame(width: 760, height: 566)
         .onChange(of: state.step) { step in
             if !debug && step >= 4 { UserDefaults.standard.set(step, forKey: OnboardingWindowController.stepKey) }
         }
@@ -363,7 +363,7 @@ private struct OnboardingView: View {
                 .opacity(state.introFinished ? 1 : 0).allowsHitTesting(state.introFinished)
                 .padding(.bottom, 28)
             }
-            .padding(.top, 14).padding(.trailing, 16)
+            .padding(.top, 32).padding(.trailing, 16)
         }
         .task {
             // Fallback in case the page never reports the end (e.g. WebGL unavailable).
@@ -438,7 +438,7 @@ private struct OnboardingView: View {
                 Spacer(minLength: 0)
                 footer
             }
-            .padding(.horizontal, 48).padding(.top, 38).padding(.bottom, 28)
+            .padding(.horizontal, 48).padding(.top, 56).padding(.bottom, 28)
         }
         .environment(\.colorScheme, .dark)
     }
@@ -730,14 +730,14 @@ private struct BlueprintBackground: View {
             ctx.stroke(grid, with: .color(Silver.base.opacity(strong ? 0.05 : 0.035)), lineWidth: 0.5)
             let tick = Silver.base.opacity(0.45)
             var t = Path()
-            let m: CGFloat = 24, top: CGFloat = 52, l: CGFloat = 12
+            let m: CGFloat = 24, top: CGFloat = 70, l: CGFloat = 12
             for (cx, cy, dx, dy) in [(m, top, 1.0, 1.0), (w - m, top, -1.0, 1.0), (m, h - m, 1.0, -1.0), (w - m, h - m, -1.0, -1.0)] as [(CGFloat, CGFloat, CGFloat, CGFloat)] {
                 t.move(to: CGPoint(x: cx + dx * l, y: cy)); t.addLine(to: CGPoint(x: cx, y: cy)); t.addLine(to: CGPoint(x: cx, y: cy + dy * l))
             }
             ctx.stroke(t, with: .color(tick), lineWidth: 0.8)
             if !strong {
                 var d = Path()
-                let dy: CGFloat = 80
+                let dy: CGFloat = 98
                 d.move(to: CGPoint(x: 48, y: dy)); d.addLine(to: CGPoint(x: w - 48, y: dy))
                 for tx in [48, w / 2, w - 48] as [CGFloat] { d.move(to: CGPoint(x: tx, y: dy - 3)); d.addLine(to: CGPoint(x: tx, y: dy + 3)) }
                 ctx.stroke(d, with: .color(Silver.base.opacity(0.16)), lineWidth: 0.6)
