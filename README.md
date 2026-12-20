@@ -1,4 +1,4 @@
-<p align="center"><picture><img src="docs/images/logo.gif" width="200" alt="Tunluk logo"></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/logo.gif"><source media="(prefers-color-scheme: light)" srcset="docs/images/logo-light.gif"><img src="docs/images/logo-light.gif" width="200" alt="Tunluk logo"></picture></p>
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark) and (max-width: 600px)" srcset="docs/images/hero-narrow.svg"><source media="(prefers-color-scheme: light) and (max-width: 600px)" srcset="docs/images/hero-narrow-light.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/hero.svg"><source media="(prefers-color-scheme: light)" srcset="docs/images/hero-light.svg"><img src="docs/images/hero-light.svg" width="100%" alt="Tunluk. Windows, exactly where you want them."></picture></p>
 
@@ -16,7 +16,7 @@
 
 <p align="center"><strong>Tunluk 0.7.8</strong> · macOS 13+ · Apple Silicon · <a href="LICENSE">GPLv3</a> · <a href="#installation">Installation</a></p>
 
-<p align="center"><picture><img src="docs/images/demo.gif" width="560" alt="Windows snapping into place, then switching with Command and Tab"></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/demo.gif"><source media="(prefers-color-scheme: light)" srcset="docs/images/demo-light.gif"><img src="docs/images/demo-light.gif" width="560" alt="Windows snapping into place, then switching with Command and Tab"></picture></p>
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark) and (max-width: 600px)" srcset="docs/images/features-narrow.svg"><source media="(prefers-color-scheme: light) and (max-width: 600px)" srcset="docs/images/features-narrow-light.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/features.svg"><source media="(prefers-color-scheme: light)" srcset="docs/images/features-light.svg"><img src="docs/images/features-light.svg" width="100%" alt="Snap: drag to an edge. Switch: Command Tab through every window. Scroll: hold the middle button to scroll. Private: no network, no analytics."></picture></p>
 
