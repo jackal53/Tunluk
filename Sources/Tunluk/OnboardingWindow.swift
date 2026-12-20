@@ -32,7 +32,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
             w.titleVisibility = .hidden
             w.titlebarAppearsTransparent = true
             w.isReleasedWhenClosed = false
-            w.backgroundColor = NSColor(calibratedWhite: 0.03, alpha: 1)
+            w.backgroundColor = NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(calibratedWhite: 0.03, alpha: 1) : NSColor(calibratedRed: 0.965, green: 0.965, blue: 0.957, alpha: 1) }
             w.delegate = self
             w.center()
             window = w
@@ -85,6 +85,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
                 host.frame = NSRect(x: 0, y: 0, width: 760, height: 592)
                 let offscreen = NSWindow(contentRect: host.frame, styleMask: [.borderless],
                                          backing: .buffered, defer: false)
+                if let a = devRenderAppearance() { offscreen.appearance = a }
                 offscreen.contentView = host
                 host.layoutSubtreeIfNeeded()
                 host.displayIfNeeded()
@@ -169,6 +170,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
                 let host = NSHostingView(rootView: view)
                 host.frame = NSRect(x: 0, y: 0, width: 760, height: 592)
                 let offscreen = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+                offscreen.appearance = NSAppearance(named: .darkAqua)   // the promo video stays dark
                 offscreen.contentView = host
                 host.layoutSubtreeIfNeeded()
                 guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
@@ -365,6 +367,7 @@ private struct OnboardingView: View {
             }
             .padding(.top, 44).padding(.trailing, 48)
         }
+        .environment(\.colorScheme, .dark)   // the intro is always the dark drawing
         .task {
             // Fallback in case the page never reports the end (e.g. WebGL unavailable).
             try? await Task.sleep(nanoseconds: 22_000_000_000)
@@ -413,6 +416,7 @@ private struct OnboardingView: View {
                 }
             }
         }
+        .environment(\.colorScheme, .dark)
         .task {
             // The intro settles after ~4.5 s; stop redrawing it after that.
             guard !debug, !reduceMotion, renderTime == nil else { return }
@@ -441,7 +445,6 @@ private struct OnboardingView: View {
             }
             .padding(.horizontal, 48).padding(.top, 62).padding(.bottom, 48)
         }
-        .environment(\.colorScheme, .dark)
     }
     private var welcomeScreen: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: debug || reduceMotion || !visibility.visible)) { context in
@@ -456,7 +459,7 @@ private struct OnboardingView: View {
                     logoView(108).scaleEffect(0.84 + 0.16 * logoIn)
                         .blur(radius: 8 * (1 - logoIn)).opacity(logoIn)
                     (Text("Welcome to ").font(BrandFont.text(28, .medium)) + Text("Tunluk").font(BrandFont.wordmark(28)))
-                        .foregroundStyle(Color(white: 0.95))
+                        .foregroundStyle(Silver.title)
                         .padding(.leading, 6).padding(.top, 34)
                         .blur(radius: 5 * (1 - textIn)).offset(y: 6 * (1 - textIn)).opacity(textIn)
                     Rectangle()
@@ -466,7 +469,7 @@ private struct OnboardingView: View {
                 .offset(y: 4)
                 .opacity(1 - out)
             }
-            .overlay(Color(red: 0.03, green: 0.03, blue: 0.03).opacity(out).allowsHitTesting(false))
+            .overlay(Silver.bg.opacity(out).allowsHitTesting(false))
             .contentShape(Rectangle())
             .onTapGesture { if !debug { OnboardingWindowController.shared.close() } }
         }
@@ -512,8 +515,8 @@ private struct OnboardingView: View {
         VStack(spacing: 0) {
             Spacer(minLength: 8)
             ZStack {
-                RoundedRectangle(cornerRadius: 20).fill(Color(white: 0.075))
-                RoundedRectangle(cornerRadius: 20).stroke(Silver.base.opacity(0.55), lineWidth: 1)
+                RoundedRectangle(cornerRadius: 20).fill(Silver.card)
+                RoundedRectangle(cornerRadius: 20).stroke(Silver.ink(dark: 0.55, light: 0.45), lineWidth: 1)
                 RoundedRectangle(cornerRadius: 27).stroke(Silver.base.opacity(0.14 + 0.05 * sin(time * 2.2)), lineWidth: 1)
                     .padding(-8)
                 if state.step == 7 {
@@ -666,23 +669,41 @@ private struct OnboardingPrimaryButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(BrandFont.text(13, .semibold))
-            .foregroundStyle(Color(red: 0.03, green: 0.03, blue: 0.03))
+            .foregroundStyle(Silver.onButton)
             .padding(.horizontal, 24).frame(minWidth: minWidth, minHeight: 32, maxHeight: 32)
             .background(color.opacity(configuration.isPressed ? 0.7 : 0.96), in: Capsule())
     }
 }
 
 private enum Silver {
-    static let base = Color(red: 0.773, green: 0.773, blue: 0.773)   // #C5C5C5
-    static let mid = Color(red: 0.62, green: 0.62, blue: 0.62)
-    static let white = Color.white
-    static let line = Color(red: 0.188, green: 0.188, blue: 0.188)   // #303030
+    /// Dark: silver on black. Light: the same drawing in graphite on warm paper.
+    static func dyn(_ light: NSColor, _ dark: NSColor) -> Color {
+        Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light })
+    }
+    static func g(_ w: CGFloat) -> NSColor { NSColor(white: w, alpha: 1) }
+    static let base = dyn(g(0.24), g(0.773))                   // #C5C5C5 / #3D3D3D
+    static let mid = dyn(g(0.40), g(0.62))
+    static let white = dyn(g(0.07), .white)
+    static let line = dyn(g(0.83), g(0.188))                   // #303030 / #D4D4D4
+    static let title = dyn(g(0.07), g(0.95))
+    static let bg = dyn(NSColor(calibratedRed: 0.965, green: 0.965, blue: 0.957, alpha: 1), g(0.031))   // #F6F6F4 / #080808
+    static let card = dyn(.white, g(0.075))
+    static let onButton = dyn(.white, g(0.03))
+    static let glowA = dyn(NSColor(white: 1, alpha: 0.95), NSColor(white: 0.098, alpha: 0.95))
+    static let glowB = dyn(NSColor(white: 1, alpha: 0.5), NSColor(white: 0.043, alpha: 0.6))
+    static let glowEnd = dyn(NSColor(white: 1, alpha: 0), .clear)
+    static let cardShadow = dyn(NSColor(white: 0, alpha: 0.07), .clear)
+    /// Graphite line at `light` strength on paper, silver at `dark` strength on black (hairlines need more weight on light).
+    static func ink(dark: Double, light: Double) -> Color {
+        dyn(NSColor(white: 0.24, alpha: light), NSColor(white: 0.773, alpha: dark))
+    }
 }
 
 private struct SilverCard: ViewModifier {
     func body(content: Content) -> some View {
-        content.background(RoundedRectangle(cornerRadius: 14).fill(Color(white: 0.075)))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Silver.base.opacity(0.28), lineWidth: 1))
+        content.background(RoundedRectangle(cornerRadius: 14).fill(Silver.card))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Silver.ink(dark: 0.28, light: 0.16), lineWidth: 1))
+            .shadow(color: Silver.cardShadow, radius: 6, y: 2)
     }
 }
 
@@ -719,17 +740,17 @@ private struct BlueprintBackground: View {
     var body: some View {
         Canvas { ctx, size in
             let w = size.width, h = size.height
-            ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(red: 0.031, green: 0.031, blue: 0.031)))
+            ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Silver.bg))
             ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .radialGradient(
-                Gradient(colors: [Color(white: 0.098).opacity(0.95), Color(white: 0.043).opacity(0.6), .clear]),
+                Gradient(colors: [Silver.glowA, Silver.glowB, Silver.glowEnd]),
                 center: CGPoint(x: w * 0.49, y: h * 0.47), startRadius: 0, endRadius: w * 0.5))
             var grid = Path()
             var x: CGFloat = 40
             while x < w { grid.move(to: CGPoint(x: x, y: 0)); grid.addLine(to: CGPoint(x: x, y: h)); x += 40 }
             var y: CGFloat = 40
             while y < h { grid.move(to: CGPoint(x: 0, y: y)); grid.addLine(to: CGPoint(x: w, y: y)); y += 40 }
-            ctx.stroke(grid, with: .color(Silver.base.opacity(strong ? 0.05 : 0.035)), lineWidth: 0.5)
-            let tick = Silver.base.opacity(0.45)
+            ctx.stroke(grid, with: .color(Silver.ink(dark: strong ? 0.05 : 0.035, light: strong ? 0.085 : 0.06)), lineWidth: 0.5)
+            let tick = Silver.ink(dark: 0.45, light: 0.55)
             var t = Path()
             let m: CGFloat = 24, top: CGFloat = 40, l: CGFloat = 12
             for (cx, cy, dx, dy) in [(m, top, 1.0, 1.0), (w - m, top, -1.0, 1.0), (m, h - m, 1.0, -1.0), (w - m, h - m, -1.0, -1.0)] as [(CGFloat, CGFloat, CGFloat, CGFloat)] {
@@ -741,7 +762,7 @@ private struct BlueprintBackground: View {
                 let dy: CGFloat = 100
                 d.move(to: CGPoint(x: 48, y: dy)); d.addLine(to: CGPoint(x: w - 48, y: dy))
                 for tx in [48, w / 2, w - 48] as [CGFloat] { d.move(to: CGPoint(x: tx, y: dy - 3)); d.addLine(to: CGPoint(x: tx, y: dy + 3)) }
-                ctx.stroke(d, with: .color(Silver.base.opacity(0.16)), lineWidth: 0.6)
+                ctx.stroke(d, with: .color(Silver.ink(dark: 0.16, light: 0.28)), lineWidth: 0.6)
             }
         }
         .allowsHitTesting(false)

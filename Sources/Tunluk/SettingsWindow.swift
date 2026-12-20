@@ -13,7 +13,6 @@ final class SettingsWindowController {
         if window == nil {
             let hosting = NSHostingController(rootView: SettingsView())
             let w = NSWindow(contentViewController: hosting)
-            w.appearance = NSAppearance(named: .darkAqua)
             w.title = L("Tunluk Settings", "Tunluk Ayarları")
             w.styleMask = [.titled, .closable, .miniaturizable]
             w.isReleasedWhenClosed = false
@@ -42,7 +41,7 @@ extension SettingsWindowController {
                 let frame = NSRect(x: 0, y: 0, width: 744, height: 1600)
                 let window = NSWindow(contentRect: frame, styleMask: [.borderless],
                                       backing: .buffered, defer: false)
-                window.appearance = NSAppearance(named: .darkAqua)
+                if let a = devRenderAppearance() { window.appearance = a }
                 window.contentView = hosting
                 hosting.frame = frame
                 for _ in 0..<8 {
@@ -437,11 +436,10 @@ struct SettingsView: View {
     var body: some View {
         HStack(spacing: 0) {
             sidebar
-            Rectangle().fill(Color.white.opacity(0.10)).frame(width: 0.5)
+            Rectangle().fill(sInk(0.10)).frame(width: 0.5)
             detail
         }
         .id(language)
-        .preferredColorScheme(.dark)
         .tint(settingsSilver)
         .grayscale(1)
         .font(BrandFont.text(13))
@@ -484,7 +482,7 @@ struct SettingsView: View {
                         HStack(spacing: 9) {
                             Image(systemName: page.symbol)
                                 .font(.system(size: 16, weight: .regular))
-                                .foregroundStyle(selected ? Color.white : settingsSilver)
+                                .foregroundStyle(selected ? sGrey(light: 0.08, dark: 1) : settingsSilver)
                                 .frame(width: 22)
                                 .accessibilityHidden(true)
                             Text(page.title).lineLimit(1)
@@ -520,7 +518,7 @@ struct SettingsView: View {
             Spacer()
         }
         .frame(width: 220)
-        .background(Color(white: 0.08))
+        .background(sGrey(light: 0.925, dark: 0.08))
     }
 
     // MARK: Detail
@@ -568,7 +566,7 @@ struct SettingsView: View {
             .onPreferenceChange(ContentHeightKey.self) { navigation.pageHeight = $0 }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Color(white: 0.06))
+        .background(sGrey(light: 0.962, dark: 0.06))
     }
 
     // MARK: General
@@ -1015,9 +1013,35 @@ struct SettingsView: View {
 
 // MARK: - Row / card system
 
-private let settingsSilver = Color(white: 0.773)
-private let settingsHelp = Color.white.opacity(0.62)
-private let settingsDanger = Color(red: 1.0, green: 0.42, blue: 0.40)
+/// Appearance-aware colour: `light` in Aqua, `dark` in Dark Aqua (resolved when drawn, so it follows the system).
+func sAdaptive(_ light: NSColor, _ dark: NSColor) -> Color {
+    Color(nsColor: NSColor(name: nil, dynamicProvider: { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+    }))
+}
+/// Tint that is white at `a` on dark and black at roughly the same strength on light (hairlines, fills, secondary text).
+func sInk(_ a: Double) -> Color {
+    sAdaptive(NSColor(white: 0, alpha: min(1, a * 0.9)), NSColor(white: 1, alpha: a))
+}
+private func sGrey(light: CGFloat, dark: CGFloat) -> Color { sAdaptive(NSColor(white: light, alpha: 1), NSColor(white: dark, alpha: 1)) }
+
+#if tunluk_dev
+/// Dev-only: tunluk_render_appearance=light|dark forces the render appearance (default: system).
+func devRenderAppearance() -> NSAppearance? {
+    switch ProcessInfo.processInfo.environment["tunluk_render_appearance"] {
+    case "light": return NSAppearance(named: .aqua)
+    case "dark": return NSAppearance(named: .darkAqua)
+    default: return nil
+    }
+}
+#endif
+
+private let settingsSilver = sGrey(light: 0.20, dark: 0.773)
+private let settingsHelp = sAdaptive(NSColor(white: 0, alpha: 0.58), NSColor(white: 1, alpha: 0.62))
+private let settingsDanger = sAdaptive(NSColor(red: 0.80, green: 0.17, blue: 0.15, alpha: 1), NSColor(red: 1.0, green: 0.42, blue: 0.40, alpha: 1))
+private let settingsCard = sAdaptive(NSColor.white, NSColor(white: 1, alpha: 0.06))
+private let settingsCardShadow = sAdaptive(NSColor(white: 0, alpha: 0.06), NSColor.clear)
+private let settingsInset = sGrey(light: 0.945, dark: 0.13)
 
 private extension View {
     /// Dimmed and non-interactive when `off`.
@@ -1033,7 +1057,7 @@ private extension View {
     /// Hairline separator inset from the leading edge (used by custom rows).
     func settingsRowTopLine() -> some View {
         overlay(alignment: .top) {
-            Rectangle().fill(Color.white.opacity(0.10)).frame(height: 0.5).padding(.leading, 14)
+            Rectangle().fill(sInk(0.10)).frame(height: 0.5).padding(.leading, 14)
         }
     }
 }
@@ -1057,7 +1081,7 @@ private struct SGroup<Content: View>: View {
             if let title {
                 Text(title.uppercased(with: Locale(identifier: AppLanguage.current == .tr ? "tr" : "en_US")))
                     .font(BrandFont.text(11, .semibold))
-                    .foregroundColor(danger ? settingsDanger : Color.white.opacity(0.5))
+                    .foregroundColor(danger ? settingsDanger : sInk(0.5))
                     .padding(.leading, 4)
                     .accessibilityAddTraits(.isHeader)
             }
@@ -1071,10 +1095,11 @@ private struct SGroup<Content: View>: View {
             VStack(spacing: 0) { content }
                 .padding(.top, -0.5)   // hides the first row's separator
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.06)))
+                .background(RoundedRectangle(cornerRadius: 12).fill(settingsCard))
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12)
-                    .strokeBorder(danger ? settingsDanger.opacity(0.45) : Color.white.opacity(0.10), lineWidth: 1))
+                    .strokeBorder(danger ? settingsDanger.opacity(0.45) : sInk(0.10), lineWidth: 1))
+                .shadow(color: settingsCardShadow, radius: 2, y: 1)
         }
     }
 }
@@ -1149,7 +1174,7 @@ private struct SInfoRow: View {
             }
             Text(text)
                 .font(BrandFont.text(12))
-                .foregroundColor(warning ? Color.white.opacity(0.85) : settingsHelp)
+                .foregroundColor(warning ? sInk(0.85) : settingsHelp)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
@@ -1211,10 +1236,10 @@ private struct SilverSwitchStyle: ToggleStyle {
         Button { configuration.isOn.toggle() } label: {
             ZStack(alignment: configuration.isOn ? .trailing : .leading) {
                 Capsule()
-                    .fill(configuration.isOn ? settingsSilver : Color.white.opacity(0.12))
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(configuration.isOn ? 0 : 0.25), lineWidth: 1))
+                    .fill(configuration.isOn ? settingsSilver : sInk(0.12))
+                    .overlay(Capsule().strokeBorder(sInk(configuration.isOn ? 0 : 0.25), lineWidth: 1))
                 Circle()
-                    .fill(configuration.isOn ? Color(white: 0.10) : Color(white: 0.72))
+                    .fill(configuration.isOn ? sGrey(light: 1, dark: 0.10) : sGrey(light: 1, dark: 0.72))
                     .padding(3)
             }
             .frame(width: 38, height: 22)
@@ -1237,7 +1262,7 @@ private struct LineArtLogo: View {
                 CGRect(x: x * s, y: y * s, width: w * s, height: h * s)
             }
             let line = StrokeStyle(lineWidth: 1.4, lineJoin: .round)
-            let color = GraphicsContext.Shading.color(Color(white: 0.86))
+            let color = GraphicsContext.Shading.color(sGrey(light: 0.2, dark: 0.86))
             ctx.stroke(Path(roundedRect: r(0, 0, 700, 700).insetBy(dx: 0.7, dy: 0.7), cornerRadius: 170 * s),
                        with: color, style: line)
             // The icon's dividers: one horizontal bar, a short vertical in the top row, one in the bottom row.
@@ -1259,11 +1284,12 @@ private struct SettingsButton: ButtonStyle {
         let tint = danger ? settingsDanger : settingsSilver
         configuration.label
             .font(BrandFont.text(12))
-            .foregroundStyle(danger ? settingsDanger : (isEnabled ? Color(white: 0.92) : Color(white: 0.5)))
+            .foregroundStyle(danger ? settingsDanger : (isEnabled ? sGrey(light: 0.12, dark: 0.92) : sGrey(light: 0.6, dark: 0.5)))
             .padding(.horizontal, 12)
             .frame(minHeight: 24)
             .background(RoundedRectangle(cornerRadius: 6)
-                .fill(.white.opacity(isEnabled ? (configuration.isPressed ? 0.06 : 0.10) : 0.04)))
+                .fill(sAdaptive(NSColor(white: 1, alpha: isEnabled ? (configuration.isPressed ? 0.6 : 1) : 0.5),
+                                NSColor(white: 1, alpha: isEnabled ? (configuration.isPressed ? 0.06 : 0.10) : 0.04))))
             .overlay(RoundedRectangle(cornerRadius: 6)
                 .strokeBorder(tint.opacity(isEnabled ? 0.45 : 0.25), lineWidth: 1))
             .contentShape(Rectangle())
@@ -1274,10 +1300,10 @@ private struct SettingsPrimaryButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(BrandFont.text(12, .semibold))
-            .foregroundStyle(.black)
+            .foregroundStyle(sGrey(light: 1, dark: 0))
             .padding(.horizontal, 12)
             .padding(.vertical, 5)
-            .background(.white.opacity(configuration.isPressed ? 0.78 : 1), in: Capsule())
+            .background(sGrey(light: 0.08, dark: 1).opacity(configuration.isPressed ? 0.78 : 1), in: Capsule())
     }
 }
 
@@ -1332,19 +1358,20 @@ private struct SnapSettingsPreview: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.06)))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.white.opacity(0.10), lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 12).fill(settingsCard))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(sInk(0.10), lineWidth: 1))
+        .shadow(color: settingsCardShadow, radius: 2, y: 1)
     }
 
     private var screenFrame: some View {
         RoundedRectangle(cornerRadius: 6)
-            .fill(Color(white: 0.13))
+            .fill(settingsInset)
             .overlay(alignment: .top) {
-                RoundedRectangle(cornerRadius: 1).fill(Color.white.opacity(0.18))
+                RoundedRectangle(cornerRadius: 1).fill(sInk(0.18))
                     .frame(height: 4).padding(.horizontal, 5).padding(.top, 4)
             }
             .overlay(RoundedRectangle(cornerRadius: 6)
-                .strokeBorder(Color.white.opacity(0.22), lineWidth: 1))
+                .strokeBorder(sInk(0.22), lineWidth: 1))
     }
 
     private var tile: some View {
@@ -1378,12 +1405,12 @@ private struct SwitcherSettingsPreview: View {
                 }
                 .padding(4 * k)
                 .background(RoundedRectangle(cornerRadius: 6 * k)
-                    .fill(selected ? Color.white.opacity(0.12) : .clear))
+                    .fill(selected ? sInk(0.12) : .clear))
             }
         }
         .padding(.horizontal, 12 * k).padding(.vertical, 9 * k)
-        .background(RoundedRectangle(cornerRadius: 12 * k).fill(Color.black.opacity(0.55)))
-        .overlay(RoundedRectangle(cornerRadius: 12 * k).strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5))
+        .background(RoundedRectangle(cornerRadius: 12 * k).fill(sAdaptive(NSColor(white: 0.94, alpha: 1), NSColor(white: 0, alpha: 0.55))))
+        .overlay(RoundedRectangle(cornerRadius: 12 * k).strokeBorder(sInk(0.12), lineWidth: 0.5))
         .frame(maxWidth: .infinity)
         .frame(height: 104)
         .animation(.easeOut(duration: 0.2), value: size)
@@ -1396,16 +1423,16 @@ private struct SwitcherSettingsPreview: View {
         var body: some View {
             VStack(spacing: 0) {
                 HStack(spacing: 2) {
-                    ForEach(0..<3, id: \.self) { _ in Circle().fill(Color.white.opacity(0.25)).frame(width: 3, height: 3) }
+                    ForEach(0..<3, id: \.self) { _ in Circle().fill(sInk(0.25)).frame(width: 3, height: 3) }
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 3).frame(height: 7)
-                .background(Color.white.opacity(0.10))
-                Rectangle().fill(Color.white.opacity(selected ? 0.16 : 0.07))
+                .background(sInk(0.10))
+                Rectangle().fill(sInk(selected ? 0.16 : 0.07))
             }
             .clipShape(RoundedRectangle(cornerRadius: 3))
             .overlay(RoundedRectangle(cornerRadius: 3)
-                .strokeBorder(selected ? settingsSilver : Color.white.opacity(0.15), lineWidth: selected ? 1.2 : 0.5))
+                .strokeBorder(selected ? settingsSilver : sInk(0.15), lineWidth: selected ? 1.2 : 0.5))
         }
     }
 }
@@ -1424,8 +1451,8 @@ private struct TilingMarginsPreview: View {
         }
         .padding(gap)
         .frame(width: 220, height: 112)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.45)))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5))
+        .background(RoundedRectangle(cornerRadius: 8).fill(sAdaptive(NSColor(white: 0.93, alpha: 1), NSColor(white: 0, alpha: 0.45))))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(sInk(0.12), lineWidth: 0.5))
         .frame(maxWidth: .infinity)
         .animation(.spring(response: 0.42, dampingFraction: 0.78), value: margins)
         .accessibilityHidden(true)
@@ -1459,15 +1486,15 @@ private struct MiniAppWindow: View {
             }
             .frame(height: 5)
             .padding(.horizontal, max(5, radius * 0.45)).padding(.vertical, 4)
-            .background(Color.white.opacity(0.10))
+            .background(sInk(0.10))
             VStack(alignment: .leading, spacing: 4) {
-                Capsule().fill(Color.white.opacity(0.14)).frame(height: 3)
-                Capsule().fill(Color.white.opacity(0.10)).frame(width: 30, height: 3)
+                Capsule().fill(sInk(0.14)).frame(height: 3)
+                Capsule().fill(sInk(0.10)).frame(width: 30, height: 3)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, max(6, radius * 0.45)).padding(.top, 6)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.white.opacity(prominent ? 0.08 : 0.06))
+            .background(sAdaptive(NSColor.white, NSColor(white: 1, alpha: prominent ? 0.08 : 0.06)))
         }
         .clipShape(shape)
         .overlay(shape.strokeBorder(settingsSilver.opacity(prominent ? 0.7 : 0.35), lineWidth: prominent ? 1.2 : 0.75))

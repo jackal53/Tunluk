@@ -1,10 +1,10 @@
 <p align="center"><picture><img src="docs/images/logo.gif" width="200" alt="Tunluk logo"></picture></p>
 
-<p align="center"><picture><source media="(max-width: 600px)" srcset="docs/images/hero-narrow.svg"><img src="docs/images/hero.svg" width="100%" alt="Tunluk. Windows, exactly where you want them."></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark) and (max-width: 600px)" srcset="docs/images/hero-narrow.svg"><source media="(prefers-color-scheme: light) and (max-width: 600px)" srcset="docs/images/hero-narrow-light.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/hero.svg"><source media="(prefers-color-scheme: light)" srcset="docs/images/hero-light.svg"><img src="docs/images/hero-light.svg" width="100%" alt="Tunluk. Windows, exactly where you want them."></picture></p>
 
 <p align="center">Tunluk is a macOS menu bar app for arranging windows and switching between them.</p>
 
-<p align="center"><a href="https://github.com/jackal53/Tunluk/releases/download/v0.7.8/Tunluk-0.7.8.dmg"><img src="docs/images/button.svg" width="208" alt="Download for Mac"></a></p>
+<p align="center"><a href="https://github.com/jackal53/Tunluk/releases/download/v0.7.8/Tunluk-0.7.8.dmg"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/button.svg"><source media="(prefers-color-scheme: light)" srcset="docs/images/button-light.svg"><img src="docs/images/button-light.svg" width="208" alt="Download for Mac"></picture></a></p>
 
 <p align="center">
   <a href="https://github.com/jackal53/Tunluk/releases/latest"><img src="https://img.shields.io/github/v/release/jackal53/Tunluk?label=release&color=F08A24" alt="Latest release"></a>
@@ -18,9 +18,9 @@
 
 <p align="center"><picture><img src="docs/images/demo.gif" width="560" alt="Windows snapping into place, then switching with Command and Tab"></picture></p>
 
-<p align="center"><picture><source media="(max-width: 600px)" srcset="docs/images/features-narrow.svg"><img src="docs/images/features.svg" width="100%" alt="Snap: drag to an edge. Switch: Command Tab through every window. Scroll: hold the middle button to scroll. Private: no network, no analytics."></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark) and (max-width: 600px)" srcset="docs/images/features-narrow.svg"><source media="(prefers-color-scheme: light) and (max-width: 600px)" srcset="docs/images/features-narrow-light.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/features.svg"><source media="(prefers-color-scheme: light)" srcset="docs/images/features-light.svg"><img src="docs/images/features-light.svg" width="100%" alt="Snap: drag to an edge. Switch: Command Tab through every window. Scroll: hold the middle button to scroll. Private: no network, no analytics."></picture></p>
 
-<p align="center"><picture><source media="(max-width: 600px)" srcset="docs/images/layouts-narrow.svg"><img src="docs/images/layouts.svg" width="100%" alt="Seven layouts: halves, 65/35, 35/65, thirds, half plus two, quarters, full"></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark) and (max-width: 600px)" srcset="docs/images/layouts-narrow.svg"><source media="(prefers-color-scheme: light) and (max-width: 600px)" srcset="docs/images/layouts-narrow-light.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/layouts.svg"><source media="(prefers-color-scheme: light)" srcset="docs/images/layouts-light.svg"><img src="docs/images/layouts-light.svg" width="100%" alt="Seven layouts: halves, 65/35, 35/65, thirds, half plus two, quarters, full"></picture></p>
 
 ## Why Tunluk
 
@@ -62,4 +62,4 @@ The [contributor guide](CONTRIBUTING.md) covers building from source, running te
 
 ## License
 
-© 2026 JK · [GNU GPL version 3 only](LICENSE). Tunluk comes without warranty. The bundled Three.js library retains its [MIT license and copyright notice](Resources/intro/intro.html).
+© 2026 Ali K. · [GNU GPL version 3 only](LICENSE). Tunluk comes without warranty. The bundled Three.js library retains its [MIT license and copyright notice](Resources/intro/intro.html).
