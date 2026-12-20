@@ -25,7 +25,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
     func showIfNeeded() { if isNeeded { show() } }
     func show() {
         if window == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 566),
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 592),
                              styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
                              backing: .buffered, defer: false)
             w.title = "Tunluk"
@@ -41,9 +41,9 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
             let saved = UserDefaults.standard.integer(forKey: Self.stepKey)
             let resume = isNeeded && (4...7).contains(saved) ? saved : 0
             let host = NSHostingController(rootView: OnboardingView(initialStep: resume))
-            host.sizingOptions = []          // keep the 760x566 frame; the view itself covers the titlebar
+            host.sizingOptions = []          // keep the 760x592 frame; the view itself covers the titlebar
             window?.contentViewController = host
-            window?.setContentSize(NSSize(width: 760, height: 566))
+            window?.setContentSize(NSSize(width: 760, height: 592))
         }
         if let window, !window.isVisible { centerExactly(window) }
         NSApp.activate(ignoringOtherApps: true)
@@ -82,7 +82,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
             }
             for (step, time, name) in frames {
                 let host = NSHostingView(rootView: OnboardingView(initialStep: step, debug: true, renderTime: time))
-                host.frame = NSRect(x: 0, y: 0, width: 760, height: 520)
+                host.frame = NSRect(x: 0, y: 0, width: 760, height: 592)
                 let offscreen = NSWindow(contentRect: host.frame, styleMask: [.borderless],
                                          backing: .buffered, defer: false)
                 offscreen.contentView = host
@@ -105,7 +105,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         let url = URL(fileURLWithPath: path)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? FileManager.default.removeItem(at: url)
-        let width = 1520, height = 1040, fps: Int32 = 30
+        let width = 1520, height = 1184, fps: Int32 = 30
         func makeWriter() throws -> (AVAssetWriter, AVAssetWriterInput) {
             let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
             let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
@@ -131,7 +131,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
             process.executableURL = URL(fileURLWithPath: executable)
             process.standardInput = stdin
             process.arguments = ["-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo",
-                                 "-pixel_format", "rgba", "-video_size", "1520x1040", "-framerate", "30",
+                                 "-pixel_format", "rgba", "-video_size", "1520x1184", "-framerate", "30",
                                  "-i", "pipe:0", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", url.path]
             try process.run()
             ffmpeg = process
@@ -165,16 +165,16 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
                                    simulatedGranted: stage.0 == 4 || stage.0 == 5 ? t > 0.8 : true)
                         .scaleEffect(0.96 + 0.04 * transition)
                         .offset(x: 90 * (1 - transition)).opacity(transition)
-                }.frame(width: 760, height: 520)
+                }.frame(width: 760, height: 592)
                 let host = NSHostingView(rootView: view)
-                host.frame = NSRect(x: 0, y: 0, width: 760, height: 520)
+                host.frame = NSRect(x: 0, y: 0, width: 760, height: 592)
                 let offscreen = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
                 offscreen.contentView = host
                 host.layoutSubtreeIfNeeded()
                 guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
                     bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                     colorSpaceName: .deviceRGB, bytesPerRow: width * 4, bitsPerPixel: 32) else { continue }
-                rep.size = NSSize(width: 760, height: 520)
+                rep.size = NSSize(width: 760, height: 592)
                 host.cacheDisplay(in: host.bounds, to: rep)
                 if let pipe, let bytes = rep.bitmapData {
                     pipe.fileHandleForWriting.write(Data(bytes: bytes, count: width * height * 4))
@@ -304,7 +304,7 @@ private struct OnboardingView: View {
         }
         .id(language)
         .font(BrandFont.text(13))
-        .frame(width: 760, height: 566)
+        .frame(width: 760, height: 592)
         .onChange(of: state.step) { step in
             if !debug && step >= 4 { UserDefaults.standard.set(step, forKey: OnboardingWindowController.stepKey) }
         }
@@ -361,9 +361,9 @@ private struct OnboardingView: View {
                         .font(BrandFont.text(12)).foregroundStyle(.white.opacity(0.5))
                 }
                 .opacity(state.introFinished ? 1 : 0).allowsHitTesting(state.introFinished)
-                .padding(.bottom, 28)
+                .padding(.bottom, 48)
             }
-            .padding(.top, 32).padding(.trailing, 16)
+            .padding(.top, 44).padding(.trailing, 48)
         }
         .task {
             // Fallback in case the page never reports the end (e.g. WebGL unavailable).
@@ -432,13 +432,14 @@ private struct OnboardingView: View {
                     Text("Tunluk").font(BrandFont.wordmark(13)).foregroundStyle(Silver.white)
                     Spacer()
                     Text(L("SETUP", "KURULUM")).font(BrandFont.text(10, .medium)).tracking(3.2).foregroundStyle(Silver.mid)
+                        .padding(.trailing, -3)
                 }
-                .padding(.leading, 4)
+                .padding(.bottom, 34)
                 if state.step <= 3 { tour } else { setup }
                 Spacer(minLength: 0)
                 footer
             }
-            .padding(.horizontal, 48).padding(.top, 56).padding(.bottom, 28)
+            .padding(.horizontal, 48).padding(.top, 62).padding(.bottom, 48)
         }
         .environment(\.colorScheme, .dark)
     }
@@ -462,7 +463,7 @@ private struct OnboardingView: View {
                         .fill(LinearGradient(colors: [.clear, Silver.base, .clear], startPoint: .leading, endPoint: .trailing))
                         .frame(width: 340 * lineIn, height: 1).opacity(0.9).padding(.top, 20)
                 }
-                .offset(y: -6)
+                .offset(y: 4)
                 .opacity(1 - out)
             }
             .overlay(Color(red: 0.03, green: 0.03, blue: 0.03).opacity(out).allowsHitTesting(false))
@@ -479,7 +480,7 @@ private struct OnboardingView: View {
             let subtitleIn = Motion.smooth(t, 0.25, 0.45)
             VStack(spacing: 0) {
                 MiniDesktop(scene: state.step, time: t, blue: blue)
-                    .frame(height: 265).padding(.top, 10)
+                    .frame(height: 265)
                 Text(["", L("Drag to an edge to snap", "Kenara sürükle, yerine otursun"), L("Choose your layout", "Düzenini seç"),
                       L("Switch windows with ⌘ Tab by default", "Varsayılan geçiş kısayolu ⌘ Tab")][clamped: state.step])
                     .font(BrandFont.text(27, .semibold)).tracking(-0.5).padding(.top, 18)
@@ -509,14 +510,14 @@ private struct OnboardingView: View {
     }
     private func setupBody(time: Double) -> some View {
         VStack(spacing: 0) {
-            Spacer(minLength: 18)
+            Spacer(minLength: 8)
             ZStack {
                 RoundedRectangle(cornerRadius: 20).fill(Color(white: 0.075))
                 RoundedRectangle(cornerRadius: 20).stroke(Silver.base.opacity(0.55), lineWidth: 1)
                 RoundedRectangle(cornerRadius: 27).stroke(Silver.base.opacity(0.14 + 0.05 * sin(time * 2.2)), lineWidth: 1)
                     .padding(-8)
                 if state.step == 7 {
-                    Color.clear.frame(width: 76, height: 76).overlay(
+                    Color.clear.frame(width: 64, height: 64).overlay(
                         Circle().stroke(Silver.base.opacity(0.4 * (1 - Motion.smooth(time, 0.7, 0.85))), lineWidth: 1)
                             .frame(width: 40 + 80 * Motion.smooth(time, 0.45, 0.9),
                                    height: 40 + 80 * Motion.smooth(time, 0.45, 0.9)))
@@ -528,7 +529,7 @@ private struct OnboardingView: View {
                                        "slider.horizontal.3"][clamped: state.step])
                         .font(BrandFont.text(32, .ultraLight)).foregroundStyle(Silver.base)
                 }
-            }.frame(width: 76, height: 76).padding(.bottom, 24).accessibilityHidden(true)
+            }.frame(width: 64, height: 64).padding(.bottom, 16).accessibilityHidden(true)
             Text(["", "", "", "", L("Accessibility permission", "Erişilebilirlik izni"), L("Screen Recording permission", "Ekran Kaydı izni"),
                   L("Choose your preferences", "Tercihlerini belirle"), L("You’re ready!", "Hazırsın!")][clamped: state.step])
                 .font(BrandFont.text(28, .medium)).tracking(-0.4).foregroundStyle(Silver.white)
@@ -541,8 +542,8 @@ private struct OnboardingView: View {
                 .font(BrandFont.text(14)).foregroundStyle(Silver.mid).padding(.top, 9)
                 .blur(radius: 6 * (1 - Motion.smooth(time, 0.26, 0.45)))
                 .offset(y: 8 * (1 - Motion.smooth(time, 0.26, 0.45)))
-            setupCard(time: time).padding(.top, 28)
-            Spacer(minLength: 15)
+            setupCard(time: time).padding(.top, 20)
+            Spacer(minLength: 8)
         }.frame(maxWidth: .infinity)
     }
     @ViewBuilder private func setupCard(time: Double) -> some View {
@@ -559,7 +560,7 @@ private struct OnboardingView: View {
                 state.refresh()
             }
         } else if state.step == 6 {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 12) {
                 Toggle(L("Launch at login", "Girişte başlat"), isOn: Binding(get: { state.login }, set: { state.setLogin($0) }))
                     .toggleStyle(OnboardingTrailingSwitchStyle())
                 Rectangle().fill(Silver.base.opacity(0.18)).frame(height: 1)
@@ -577,7 +578,7 @@ private struct OnboardingView: View {
                 if let error = state.loginError { Text(error).font(BrandFont.text(10)).foregroundStyle(Silver.mid) }
             }
             .tint(Silver.base).foregroundStyle(Silver.white.opacity(0.92))
-            .frame(width: 480).padding(20).modifier(SilverCard())
+            .frame(width: 480).padding(16).modifier(SilverCard())
         } else {
             HStack(spacing: 12) {
                 LogoLineArt().stroke(Silver.base, lineWidth: 1.1).frame(width: 30, height: 30).accessibilityHidden(true)
@@ -730,14 +731,14 @@ private struct BlueprintBackground: View {
             ctx.stroke(grid, with: .color(Silver.base.opacity(strong ? 0.05 : 0.035)), lineWidth: 0.5)
             let tick = Silver.base.opacity(0.45)
             var t = Path()
-            let m: CGFloat = 24, top: CGFloat = 70, l: CGFloat = 12
+            let m: CGFloat = 24, top: CGFloat = 40, l: CGFloat = 12
             for (cx, cy, dx, dy) in [(m, top, 1.0, 1.0), (w - m, top, -1.0, 1.0), (m, h - m, 1.0, -1.0), (w - m, h - m, -1.0, -1.0)] as [(CGFloat, CGFloat, CGFloat, CGFloat)] {
                 t.move(to: CGPoint(x: cx + dx * l, y: cy)); t.addLine(to: CGPoint(x: cx, y: cy)); t.addLine(to: CGPoint(x: cx, y: cy + dy * l))
             }
             ctx.stroke(t, with: .color(tick), lineWidth: 0.8)
             if !strong {
                 var d = Path()
-                let dy: CGFloat = 98
+                let dy: CGFloat = 100
                 d.move(to: CGPoint(x: 48, y: dy)); d.addLine(to: CGPoint(x: w - 48, y: dy))
                 for tx in [48, w / 2, w - 48] as [CGFloat] { d.move(to: CGPoint(x: tx, y: dy - 3)); d.addLine(to: CGPoint(x: tx, y: dy + 3)) }
                 ctx.stroke(d, with: .color(Silver.base.opacity(0.16)), lineWidth: 0.6)
