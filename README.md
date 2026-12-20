@@ -4,7 +4,7 @@
 
 <p align="center">Tunluk is a macOS menu bar app for arranging windows and switching between them.</p>
 
-<p align="center"><a href="https://github.com/jackal53/Tunluk/releases/download/v0.7.7/Tunluk-0.7.7.dmg"><img src="docs/images/button.svg" width="208" alt="Download for Mac"></a></p>
+<p align="center"><a href="https://github.com/jackal53/Tunluk/releases/download/v0.7.8/Tunluk-0.7.8.dmg"><img src="docs/images/button.svg" width="208" alt="Download for Mac"></a></p>
 
 <p align="center">
   <a href="https://github.com/jackal53/Tunluk/releases/latest"><img src="https://img.shields.io/github/v/release/jackal53/Tunluk?label=release&color=F08A24" alt="Latest release"></a>
@@ -14,7 +14,7 @@
   <a href="https://github.com/jackal53/Tunluk/stargazers"><img src="https://img.shields.io/github/stars/jackal53/Tunluk?style=flat&color=FFD33D" alt="GitHub stars"></a>
 </p>
 
-<p align="center"><strong>Tunluk 0.7.7</strong> · macOS 13+ · Apple Silicon · <a href="LICENSE">GPLv3</a> · <a href="#installation">Installation</a></p>
+<p align="center"><strong>Tunluk 0.7.8</strong> · macOS 13+ · Apple Silicon · <a href="LICENSE">GPLv3</a> · <a href="#installation">Installation</a></p>
 
 <p align="center"><picture><img src="docs/images/demo.gif" width="560" alt="Windows snapping into place, then switching with Command and Tab"></picture></p>
 
@@ -34,12 +34,12 @@ If Tunluk saves you a few clicks, a ⭐ helps other Mac users find it.
 
 ## Installation
 
-1. [Download Tunluk for Mac](https://github.com/jackal53/Tunluk/releases/download/v0.7.7/Tunluk-0.7.7.dmg) and open the DMG.
+1. [Download Tunluk for Mac](https://github.com/jackal53/Tunluk/releases/download/v0.7.8/Tunluk-0.7.8.dmg) and open the DMG.
 2. Drag **Tunluk** into **Applications**, then open it from there.
 3. Grant **Accessibility** access so Tunluk can move and resize windows.
 4. On macOS 14 or later, you can also allow **Screen Recording** for window previews. Without it, the switcher shows app icons instead.
 
-> **First launch** · Tunluk 0.7.7 uses an ad hoc signature and has no Apple Developer ID signature or notarization. macOS may block it from opening. See [Apple’s guide to opening apps safely](https://support.apple.com/en-us/102445).
+> **First launch** · Tunluk 0.7.8 uses an ad hoc signature and has no Apple Developer ID signature or notarization. macOS may block it from opening. See [Apple’s guide to opening apps safely](https://support.apple.com/en-us/102445).
 
 ## Using Tunluk
 
