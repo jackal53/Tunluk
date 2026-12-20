@@ -18,7 +18,7 @@
 
 <p align="center"><picture><img src="docs/images/demo.gif" width="560" alt="Windows snapping into place, then switching with Command and Tab"></picture></p>
 
-<p align="center"><picture><source media="(max-width: 600px)" srcset="docs/images/features-narrow.svg"><img src="docs/images/features.svg" width="100%" alt="Snap: drag to an edge. Switch: Command Tab through every window. Private: no network, no analytics."></picture></p>
+<p align="center"><picture><source media="(max-width: 600px)" srcset="docs/images/features-narrow.svg"><img src="docs/images/features.svg" width="100%" alt="Snap: drag to an edge. Switch: Command Tab through every window. Scroll: hold the middle button to scroll. Private: no network, no analytics."></picture></p>
 
 <p align="center"><picture><source media="(max-width: 600px)" srcset="docs/images/layouts-narrow.svg"><img src="docs/images/layouts.svg" width="100%" alt="Seven layouts: halves, 65/35, 35/65, thirds, half plus two, quarters, full"></picture></p>
 
