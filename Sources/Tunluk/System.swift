@@ -191,7 +191,19 @@ final class Settings {
 
     var enabled: Bool {
         get { value("enabled", true) }
-        set { d.set(newValue, forKey: "enabled") }
+        set {
+            d.set(newValue, forKey: "enabled")
+            if newValue { pausedUntil = nil }   // switching on by hand ends any pause
+        }
+    }
+    /// Absolute end of a timed pause; only meaningful while `enabled` is false.
+    var pausedUntil: Date? {
+        get { d.object(forKey: "pausedUntil") as? Date }
+        set { if let newValue { d.set(newValue, forKey: "pausedUntil") } else { d.removeObject(forKey: "pausedUntil") } }
+    }
+    func pause(until date: Date) {
+        enabled = false
+        pausedUntil = date
     }
     var triggerDistance: Double {
         get {
@@ -286,5 +298,46 @@ final class Settings {
         c.adaptive = adaptive
         c.bottomEdgeSnaps = bottomEdgeSnaps
         return c
+    }
+}
+
+/// Switches Tunluk back on when a timed pause ends: timer while running, and a check at launch and after wake.
+final class PauseController: NSObject {
+    private let settings: Settings
+    private var timer: Timer?
+
+    init(settings: Settings) {
+        self.settings = settings
+        super.init()
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(sync), name: NSWorkspace.didWakeNotification, object: nil)
+        UserDefaults.standard.addObserver(self, forKeyPath: "pausedUntil", options: [], context: nil)
+        sync()
+    }
+
+    deinit {
+        UserDefaults.standard.removeObserver(self, forKeyPath: "pausedUntil")
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+    }
+
+    override func observeValue(forKeyPath keyPath: String?, of object: Any?,
+                               change: [NSKeyValueChangeKey: Any]?, context: UnsafeMutableRawPointer?) {
+        if keyPath == "pausedUntil" { DispatchQueue.main.async { [weak self] in self?.sync() } }
+        else { super.observeValue(forKeyPath: keyPath, of: object, change: change, context: context) }
+    }
+
+    @objc func sync() {
+        timer?.invalidate(); timer = nil
+        guard let until = settings.pausedUntil else { return }
+        if settings.enabled { settings.pausedUntil = nil; return }
+        if MenuState.pauseExpired(pausedUntil: until, now: Date()) {
+            settings.enabled = true   // also clears pausedUntil
+            logger.info("pause ended, Tunluk re-enabled")
+            return
+        }
+        let t = Timer(fire: until, interval: 0, repeats: false) { [weak self] _ in self?.sync() }
+        t.tolerance = 1
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
     }
 }

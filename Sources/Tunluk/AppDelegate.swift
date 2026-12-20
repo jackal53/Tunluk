@@ -12,10 +12,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var keyboardTiling: KeyboardTilingController?
     private var trustTimer: Timer?
     private var middleScroll: MiddleScrollController?
+    private var pauseController: PauseController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         drag = DragController(settings: settings)
         menuBar = MenuBarController(settings: settings, drag: drag)
+        menuBar.canPlace = { [weak self] pid in self?.keyboardTiling?.canPlaceFocusedWindow(pid: pid) ?? false }
+        menuBar.place = { [weak self] pid, zone in self?.keyboardTiling?.placeFocusedWindow(pid: pid, zone: zone) != nil }
+        pauseController = PauseController(settings: settings)
         if !OnboardingWindowController.shared.isNeeded { windowSwitcher = WindowSwitcher() }
 
         // Posted by the system whenever the Accessibility allow-list changes,

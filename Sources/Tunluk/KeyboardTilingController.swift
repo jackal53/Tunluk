@@ -90,8 +90,6 @@ final class KeyboardTilingController {
     // MARK: placement (main thread)
 
     private func perform(_ action: KeyboardTilingAction, pid: pid_t) {
-        guard let focused = focusedWindow(pid: pid), let focusedID = windowID(of: focused),
-              let frame = focused.frame else { return }
         let left: Bool, pair: Bool
         switch action {
         case .left: left = true; pair = false
@@ -99,15 +97,13 @@ final class KeyboardTilingController {
         case .pairLeft: left = true; pair = true
         case .pairRight: left = false; pair = true
         }
-        let displays = DisplayManager.displays()
-        let center = CGPoint(x: frame.midX, y: frame.midY)
-        let display = Geometry.display(at: center, in: displays)
-        guard drag.placeFromKeyboard(focused, id: focusedID, zone: left ? .leftHalf : .rightHalf, pair: pair) else { return }
-        guard pair, let display else { return }
+        guard let placed = placeFocusedWindow(pid: pid, zone: left ? .leftHalf : .rightHalf, pair: pair),
+              pair, let display = placed.display else { return }
 
         // Next window behind the focused one on the same display (list is front-to-back).
+        let displays = DisplayManager.displays()
         let candidates = WindowServer.onScreenNormalWindows(excludingPID: ownPID).filter { w in
-            w.id != focusedID && w.bounds.width >= 100 && w.bounds.height >= 100
+            w.id != placed.id && w.bounds.width >= 100 && w.bounds.height >= 100
                 && Geometry.display(at: CGPoint(x: w.bounds.midX, y: w.bounds.midY), in: displays)?.id == display.id
         }
         for w in candidates {
@@ -116,6 +112,25 @@ final class KeyboardTilingController {
             drag.placeFromKeyboard(ax, id: w.id, zone: left ? .rightHalf : .leftHalf, pair: true)
             return
         }
+    }
+
+    /// Shared placement path: the keyboard shortcuts and the status-bar menu both put the app's
+    /// focused window into a zone through the drag engine (Tunluk's gap, restore bookkeeping).
+    struct PlacedWindow { let id: CGWindowID; let display: DisplayInfo? }
+
+    @discardableResult
+    func placeFocusedWindow(pid: pid_t, zone: SnapZone, pair: Bool = false) -> PlacedWindow? {
+        guard let focused = focusedWindow(pid: pid), let focusedID = windowID(of: focused),
+              let frame = focused.frame else { return nil }
+        let display = Geometry.display(at: CGPoint(x: frame.midX, y: frame.midY), in: DisplayManager.displays())
+        guard drag.placeFromKeyboard(focused, id: focusedID, zone: zone, pair: pair) else { return nil }
+        return PlacedWindow(id: focusedID, display: display)
+    }
+
+    /// True when the app has a focused window Tunluk can place (not full screen, visible).
+    func canPlaceFocusedWindow(pid: pid_t) -> Bool {
+        guard let focused = focusedWindow(pid: pid) else { return false }
+        return windowID(of: focused) != nil
     }
 
     private func focusedWindow(pid: pid_t) -> AXWindow? {

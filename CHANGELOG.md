@@ -2,6 +2,7 @@
 
 ## Yayınlanmamış
 
+- Menü çubuğu menüsü yeniden yapıldı: logolu durum başlığı ve açma/kapama anahtarı (menü kapanmadan canlı güncellenir), öndeki uygulamanın penceresini yarım/köşe/tam ekran/ortaya yerleştiren "Yerleştir" alt menüsü, uygulama bazında "için kapat", süreli "Duraklat" (1 saat / yarına kadar; uyandırmada ve açılışta da kontrol edilir) ve "Şimdi devam et". Menüden "Tunluk Hakkında" kaldırıldı (Ayarlar'da var). Duraklatılmış ya da izin eksikken menü çubuğu simgesinde küçük nokta görünür.
 - Ayarlar penceresi yeniden tasarlandı: gruplu kartlar, her ayarın altında kendi açıklaması, yerleştirme sayfası bölümlere ayrıldı. Orta tuşla kaydırma kendi sayfasına taşındı; "Sürükleyerek yerleştirme" ana anahtarı Yerleştirme sayfasında. Pencere Değiştirici'de boyut için etiketli seçici ve "İzinler" kartı, "Görünüm" sayfası "macOS Sistemi" oldu, Kaldır düğmesi "Tehlikeli bölge" kartında.
 
 ## 0.7.7 — Akıcı geçişler
