@@ -6,6 +6,7 @@ extension Notification.Name {
 
 enum AppLanguage: String, CaseIterable {
     case en, tr
+    case zhHans = "zh-Hans"
 
     static var current: Self {
         Self(rawValue: UserDefaults.standard.string(forKey: "appLanguage") ?? "") ?? .en
@@ -18,6 +19,10 @@ enum AppLanguage: String, CaseIterable {
     }
 }
 
-func L(_ en: String, _ tr: String) -> String {
-    AppLanguage.current == .tr ? tr : en
+func L(_ en: String, _ tr: String, _ zh: String? = nil) -> String {
+    switch AppLanguage.current {
+    case .en: return en
+    case .tr: return tr
+    case .zhHans: return zh ?? simplifiedChinese[en] ?? en
+    }
 }

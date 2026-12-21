@@ -582,6 +582,10 @@ const cues = document.documentElement.lang === 'tr' ? [
   [9,11.6,'Kenara sürükle, yerine otursun'],
   [11.6,14.25,'Düzenini seç'],
   [14.25,17,'Command + Tab ile pencereler arasında geç']
+] : document.documentElement.lang === 'zh-Hans' ? [
+  [9,11.6,'拖到边缘即可贴靠'],
+  [11.6,14.25,'选择窗口布局'],
+  [14.25,17,'使用 Command + Tab 切换窗口']
 ] : [[9,11.6,'Drag to an edge to snap'],[11.6,14.25,'Choose your layout'],[14.25,17,'Switch windows with Command + Tab']];
 let renderer, drawLogo;
 try {

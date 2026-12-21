@@ -129,7 +129,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             menu.addItem(placeItem); appSectionItems.append(placeItem)
 
             let excluded = app.bundleIdentifier.map(settings.excludedBundleIDs.contains) ?? false
-            let off = item(L("Turn off in “\(name)”", "“\(name)” için kapat"), #selector(toggleExcluded),
+            let off = item(L("Turn off in “\(name)”", "“\(name)” için kapat", "在“\(name)”中停用"), #selector(toggleExcluded),
                            on: excluded, symbol: "nosign")
             off.isEnabled = app.bundleIdentifier != nil
             menu.addItem(off); appSectionItems.append(off)
@@ -374,13 +374,14 @@ final class StatusHeaderView: NSView {
         case .paused(let until):
             let f = DateFormatter()
             f.dateStyle = .none; f.timeStyle = .short
-            f.locale = Locale(identifier: AppLanguage.current == .tr ? "tr_TR" : "en_US")
+            f.locale = Locale(identifier: AppLanguage.current == .zhHans ? "zh_CN" : (AppLanguage.current == .tr ? "tr_TR" : "en_US"))
             let time = f.string(from: until)
             let minute = Calendar.current.component(.minute, from: until)
             let hour = Calendar.current.component(.hour, from: until)
-            let untilText = AppLanguage.current == .tr
-                ? MenuState.turkishUntilPhrase(time: time, hour: hour, minute: minute)
-                : (hour == 0 && minute == 0 ? "until midnight" : "until \(time)")
+            let midnight = hour == 0 && minute == 0
+            let untilText = L(midnight ? "until midnight" : "until \(time)",
+                              MenuState.turkishUntilPhrase(time: time, hour: hour, minute: minute),
+                              midnight ? "至午夜" : "至 \(time)")
             text.append(dot(.systemOrange))
             text.append(NSAttributedString(string: " " + L("Paused", "Duraklatıldı") + " · " + untilText, attributes: secondary))
         case .disabled:

@@ -272,7 +272,7 @@ final class SettingsViewModel: ObservableObject {
             try LoginItem.set(on)
             loginError = nil
         } catch {
-            loginError = L("\(error.localizedDescription) (Run the app from /Applications.)", "\(error.localizedDescription) (Uygulama /Applications içinden .app olarak çalışmalı.)")
+            loginError = L("\(error.localizedDescription) (Run the app from /Applications.)", "\(error.localizedDescription) (Uygulama /Applications içinden .app olarak çalışmalı.)", "\(error.localizedDescription)（请从“应用程序”文件夹运行。）")
         }
         launchAtLogin = LoginItem.isEnabled
     }
@@ -466,7 +466,7 @@ struct SettingsView: View {
                     .padding(2)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(L("Tunluk", "Tunluk")).font(BrandFont.wordmark(13))
-                    Text(L("Version \(version)", "Sürüm \(version)")).font(BrandFont.text(10)).foregroundColor(settingsHelp)
+                    Text(L("Version \(version)", "Sürüm \(version)", "版本 \(version)")).font(BrandFont.text(10)).foregroundColor(settingsHelp)
                 }
             }
             .padding(.horizontal, 14)
@@ -578,6 +578,7 @@ struct SettingsView: View {
                     Picker("", selection: Binding(get: { language }, set: { AppLanguage.select($0) })) {
                         Text("English").tag("en")
                         Text("Türkçe").tag("tr")
+                        Text("简体中文").tag(AppLanguage.zhHans.rawValue)
                     }
                     .labelsHidden()
                     .accessibilityLabel(Text(L("Language", "Dil")))
@@ -975,7 +976,7 @@ struct SettingsView: View {
                     Button { remove(id) } label: { Image(systemName: "minus.circle") }
                         .buttonStyle(.borderless)
                         .help(L("Remove from list", "Listeden kaldır"))
-                        .accessibilityLabel(L("Remove \(name)", "\(name) uygulamasını kaldır"))
+                        .accessibilityLabel(L("Remove \(name)", "\(name) uygulamasını kaldır", "移除 \(name)"))
                 }
             }
         }
@@ -990,7 +991,7 @@ struct SettingsView: View {
                     Image(nsImage: appLogo ?? NSApp.applicationIconImage)
                         .resizable().scaledToFit().frame(width: 80, height: 80)
                     Text(L("Tunluk", "Tunluk")).font(BrandFont.wordmark(22))
-                    Text(L("Version \(version)", "Sürüm \(version)")).foregroundColor(settingsHelp)
+                    Text(L("Version \(version)", "Sürüm \(version)", "版本 \(version)")).foregroundColor(settingsHelp)
                     Text(L("Drag windows to a screen edge to snap them into place.", "Pencereleri ekran kenarına sürükleyerek yerleştir."))
                         .multilineTextAlignment(.center).foregroundColor(settingsHelp)
                     Text(L("Made by Ali K.", "Ali K. tarafından yapıldı.")).font(BrandFont.text(12)).foregroundColor(settingsHelp)
@@ -1415,7 +1416,7 @@ private struct SwitcherSettingsPreview: View {
         .frame(height: 104)
         .animation(.easeOut(duration: 0.2), value: size)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(L("Window switcher size preview: \(size.title)", "Pencere değiştirici boyut önizlemesi: \(size.title)"))
+        .accessibilityLabel(L("Window switcher size preview: \(size.title)", "Pencere değiştirici boyut önizlemesi: \(size.title)", "窗口切换器大小预览，\(size.title)"))
     }
 
     private struct MiniWindow: View {

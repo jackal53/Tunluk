@@ -820,7 +820,8 @@ private struct CheckStroke: Shape {
 
 private struct HelloOutline: Shape {
     static func glyphPath(_ greeting: String) -> CGPath {
-        let selected = BrandFont.nativeText(101) as CTFont
+        let base = BrandFont.nativeText(101) as CTFont
+        let selected = CTFontCreateForString(base, greeting as CFString, CFRangeMake(0, greeting.utf16.count))
         let word = Array(greeting.utf16)
         var glyphs = [CGGlyph](repeating: 0, count: word.count)
         CTFontGetGlyphsForCharacters(selected, word, &glyphs, word.count)
@@ -838,9 +839,15 @@ private struct HelloOutline: Shape {
     }
     private static let english = glyphPath("Hello")
     private static let turkish = glyphPath("Merhaba")
+    private static let chinese = glyphPath("你好")
 
     func path(in rect: CGRect) -> Path {
-        let glyphPath = AppLanguage.current == .tr ? Self.turkish : Self.english
+        let glyphPath: CGPath
+        switch AppLanguage.current {
+        case .en: glyphPath = Self.english
+        case .tr: glyphPath = Self.turkish
+        case .zhHans: glyphPath = Self.chinese
+        }
         let bounds = glyphPath.boundingBoxOfPath
         guard !bounds.isNull, !bounds.isEmpty else { return Path() }
         let scale = min(rect.width / max(bounds.width, 1), rect.height / max(bounds.height, 1)) * 0.92
