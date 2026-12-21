@@ -58,10 +58,8 @@ Tunluk works offline and collects no analytics. It uses keyboard and mouse event
 
 ## Contributing
 
-Tunluk is maintained by one developer. I'm not accepting code or translation pull requests at the moment. Bug reports and ideas are welcome in [Discussions](https://github.com/jackal53/Tunluk/discussions).
-
-**Türkçe:** Tunluk’u tek başıma geliştiriyorum. Şimdilik kod ve çeviri katkısı kabul etmiyorum. Hata bildirimlerini ve fikirlerini [Discussions](https://github.com/jackal53/Tunluk/discussions) bölümünde paylaşabilirsin.
+Bug reports, feature requests, and feedback are welcome in [Discussions](https://github.com/jackal53/Tunluk/discussions). Pull requests for code and translations are currently closed.
 
 ## License
 
-© 2026 Ali K. · [GNU GPL version 3 only](LICENSE). Tunluk comes without warranty. The bundled Three.js library retains its [MIT license and copyright notice](Resources/intro/intro.html).
+© 2026 AliK · [GNU GPL version 3 only](LICENSE). Tunluk comes without warranty. The bundled Three.js library retains its [MIT license and copyright notice](Resources/intro/intro.html).
