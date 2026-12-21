@@ -1,0 +1,152 @@
+import AppKit
+import ApplicationServices
+import TunlukCore
+
+/// Takes over macOS's Fn+Control+arrow tiling shortcuts so keyboard tiling uses Tunluk's
+/// placement engine and gap. The tap lives only while Tunluk runs; quitting hands the keys back.
+final class KeyboardTilingController {
+    private let settings: Settings
+    private let drag: DragController
+    private var port: CFMachPort?
+    private var source: CFRunLoopSource?
+    private var swallowedKeyDown: Set<Int64> = []
+    private let ownPID = ProcessInfo.processInfo.processIdentifier
+
+    init(settings: Settings, drag: DragController) {
+        self.settings = settings
+        self.drag = drag
+    }
+
+    var isInstalled: Bool { port.map { CFMachPortIsValid($0) && CGEvent.tapIsEnabled(tap: $0) } ?? false }
+
+    func start() {
+        if isInstalled { return }
+        remove()
+        let mask: CGEventMask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.keyUp.rawValue)
+        let callback: CGEventTapCallBack = { _, type, event, userInfo in
+            guard let userInfo else { return Unmanaged.passUnretained(event) }
+            let owner = Unmanaged<KeyboardTilingController>.fromOpaque(userInfo).takeUnretainedValue()
+            return owner.handle(type, event) ? nil : Unmanaged.passUnretained(event)
+        }
+        let candidates: [(CGEventTapLocation, String)] = [(.cghidEventTap, "hid"), (.cgSessionEventTap, "session"),
+                                                          (.cgAnnotatedSessionEventTap, "annotatedSession")]
+        for (location, name) in candidates {
+            if let created = CGEvent.tapCreate(tap: location, place: .headInsertEventTap, options: .defaultTap,
+                                               eventsOfInterest: mask, callback: callback,
+                                               userInfo: Unmanaged.passUnretained(self).toOpaque()) {
+                let runLoopSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, created, 0)
+                CFRunLoopAddSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
+                CGEvent.tapEnable(tap: created, enable: true)
+                port = created
+                source = runLoopSource
+                if isInstalled {
+                    logger.info("keyboard tiling event tap created location=\(name)")
+                    return
+                }
+                remove()
+            }
+        }
+        logger.error("keyboard tiling event tap failed (Accessibility permission missing?)")
+    }
+
+    func stop() { remove() }
+
+    private func remove() {
+        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
+        if let port { CGEvent.tapEnable(tap: port, enable: false); CFMachPortInvalidate(port) }
+        port = nil; source = nil; swallowedKeyDown.removeAll()
+    }
+
+    /// Returns true when the event must be consumed. Cheap: no AX work here.
+    private func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
+        switch type {
+        case .tapDisabledByTimeout, .tapDisabledByUserInput:
+            if let port { CGEvent.tapEnable(tap: port, enable: true) }
+            swallowedKeyDown.removeAll()
+            return false
+        case .keyDown:
+            let key = event.getIntegerValueField(.keyboardEventKeycode)
+            let f = event.flags
+            guard let action = KeyboardTiling.action(keyCode: key, control: f.contains(.maskControl),
+                                                     shift: f.contains(.maskShift), command: f.contains(.maskCommand),
+                                                     option: f.contains(.maskAlternate)) else { return false }
+            guard settings.enabled, settings.keyboardTiling, Permissions.isTrusted,
+                  let app = NSWorkspace.shared.frontmostApplication,
+                  drag.canPlaceFromKeyboard(pid: app.processIdentifier) else { return false }
+            swallowedKeyDown.insert(key)
+            if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
+                let pid = app.processIdentifier
+                DispatchQueue.main.async { [weak self] in self?.perform(action, pid: pid) }
+            }
+            return true
+        case .keyUp:
+            let key = event.getIntegerValueField(.keyboardEventKeycode)
+            return swallowedKeyDown.remove(key) != nil
+        default:
+            return false
+        }
+    }
+
+    // MARK: placement (main thread)
+
+    private func perform(_ action: KeyboardTilingAction, pid: pid_t) {
+        let left: Bool, pair: Bool
+        switch action {
+        case .left: left = true; pair = false
+        case .right: left = false; pair = false
+        case .pairLeft: left = true; pair = true
+        case .pairRight: left = false; pair = true
+        }
+        guard let placed = placeFocusedWindow(pid: pid, zone: left ? .leftHalf : .rightHalf, pair: pair),
+              pair, let display = placed.display else { return }
+
+        // Next window behind the focused one on the same display (list is front-to-back).
+        let displays = DisplayManager.displays()
+        let candidates = WindowServer.onScreenNormalWindows(excludingPID: ownPID).filter { w in
+            w.id != placed.id && w.bounds.width >= 100 && w.bounds.height >= 100
+                && Geometry.display(at: CGPoint(x: w.bounds.midX, y: w.bounds.midY), in: displays)?.id == display.id
+        }
+        for w in candidates {
+            guard let ax = AXWindow.find(pid: w.pid, at: CGPoint(x: w.bounds.midX, y: w.bounds.midY), matching: w.bounds)
+            else { continue }
+            drag.placeFromKeyboard(ax, id: w.id, zone: left ? .rightHalf : .leftHalf, pair: true)
+            return
+        }
+    }
+
+    /// Shared placement path: the keyboard shortcuts and the status-bar menu both put the app's
+    /// focused window into a zone through the drag engine (Tunluk's gap, restore bookkeeping).
+    struct PlacedWindow { let id: CGWindowID; let display: DisplayInfo? }
+
+    @discardableResult
+    func placeFocusedWindow(pid: pid_t, zone: SnapZone, pair: Bool = false) -> PlacedWindow? {
+        guard drag.canPlaceFromKeyboard(pid: pid),
+              let focused = focusedWindow(pid: pid), let focusedID = windowID(of: focused),
+              let frame = focused.frame else { return nil }
+        let display = Geometry.display(at: CGPoint(x: frame.midX, y: frame.midY), in: DisplayManager.displays())
+        guard drag.placeFromKeyboard(focused, id: focusedID, zone: zone, pair: pair) else { return nil }
+        return PlacedWindow(id: focusedID, display: display)
+    }
+
+    /// Cheap check (no Accessibility calls): Tunluk runs, not Tunluk itself, app not excluded.
+    func canPlace(pid: pid_t) -> Bool { drag.canPlaceFromKeyboard(pid: pid) }
+
+    private func focusedWindow(pid: pid_t) -> AXWindow? {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, AXWindow.timeout)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &value) == .success,
+              let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        let element = value as! AXUIElement
+        var fs: CFTypeRef?
+        if AXUIElementCopyAttributeValue(element, "AXFullScreen" as CFString, &fs) == .success,
+           (fs as? Bool) == true { return nil }
+        return AXWindow(element: element, pid: pid)
+    }
+
+    private func windowID(of win: AXWindow) -> CGWindowID? {
+        guard let frame = win.frame else { return nil }
+        return WindowServer.onScreenNormalWindows(excludingPID: ownPID)
+            .first { $0.pid == win.pid && Geometry.isNear($0.bounds, frame, tolerance: 2) }?.id
+    }
+}
