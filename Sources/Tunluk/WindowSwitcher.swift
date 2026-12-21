@@ -220,7 +220,7 @@ private struct SwitcherView: View {
                     TextField(L("Search…", "Ara…"), text: $model.query)
                         .textFieldStyle(.plain)
                         .focused($searchFocused)
-                    Text(L("\(model.filtered.count) of \(model.windows.count) windows", "\(model.filtered.count) / \(model.windows.count) pencere"))
+                    Text(L("\(model.filtered.count) of \(model.windows.count) windows", "\(model.filtered.count) / \(model.windows.count) pencere", "共 \(model.windows.count) 个窗口，显示 \(model.filtered.count) 个"))
                         .font(.system(size: 11)).foregroundColor(.secondary)
                 }
                 .padding(.horizontal, 16).frame(height: 48)
