@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.10 — Çince ve güvenli kaldırma
+
+- Basitleştirilmiş Çince dil desteği: kurulum, Ayarlar, menü çubuğu ve pencere değiştirici (Ayarlar → Genel → Dil). Çince çeviri: AeroCrafter.
+- Pencere köşe yuvarlaklığı ayarı kararlı sürümden kaldırıldı (deneysel; yalnız betada). Daha önce ayarlanmış yuvarlaklık macOS Sistemi → Hepsini sıfırla ile ya da kaldırırken geri alınır.
+- Yapan adı her yerde "AliK" olarak güncellendi (Hakkında, README, uygulama bilgisi).
+- Kaldırırken Tunluk'un değiştirdiği macOS ayarları doğru geri yüklenir; kullanıcının sonradan yaptığı ayarlara dokunulmaz, geri yüklenemeyen ayar için Terminal komutu gösterilir.
+
 ## 0.7.9 — Kurulum ve açık görünüm
 
 - Ayarlar sistemin açık/koyu görünümünü izliyor. Kurulum varsayılan koyu; sağ üstteki güneş/ay düğmesiyle açık yapılabilir. Kurulum ekranlarında her şey köşe çizgilerinin içinde. README görselleri GitHub açık temasına da uyuyor.
@@ -9,7 +16,7 @@
 
 - Menü çubuğu menüsü yeniden yapıldı: logolu durum başlığı ve açma/kapama anahtarı (menü kapanmadan canlı güncellenir), öndeki uygulamanın penceresini yarım/köşe/tam ekran/ortaya yerleştiren "Yerleştir" alt menüsü, uygulama bazında "için kapat", süreli "Duraklat" (1 saat / yarına kadar; uyandırmada ve açılışta da kontrol edilir) ve "Şimdi devam et". Menüden "Tunluk Hakkında" kaldırıldı (Ayarlar'da var). Duraklatılmış ya da izin eksikken menü çubuğu simgesinde küçük nokta görünür.
 - Ayarlar penceresi yeniden tasarlandı: gruplu kartlar, her ayarın altında kendi açıklaması, yerleştirme sayfası bölümlere ayrıldı. Orta tuşla kaydırma kendi sayfasına taşındı; "Sürükleyerek yerleştirme" ana anahtarı Yerleştirme sayfasında. Pencere Değiştirici'de boyut için etiketli seçici ve "İzinler" kartı, "Görünüm" sayfası "macOS Sistemi" oldu, Kaldır düğmesi "Tehlikeli bölge" kartında.
-- Pencere Değiştirici boyut önizlemesi minik bir panel; macOS Sistemi sayfasında döşeme boşluğu ve köşe yuvarlaklığı için animasyonlu önizlemeler. Tunluk'un pencere boşluğu ile macOS döşeme boşluğu açıklamaları netleşti. Yapan: Ali K.
+- Pencere Değiştirici boyut önizlemesi minik bir panel; macOS Sistemi sayfasında döşeme boşluğu ve köşe yuvarlaklığı için animasyonlu önizlemeler. Tunluk'un pencere boşluğu ile macOS döşeme boşluğu açıklamaları netleşti. Yapan: AliK
 
 ## 0.7.7 — Akıcı geçişler
 

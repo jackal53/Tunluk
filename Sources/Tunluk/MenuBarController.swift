@@ -208,7 +208,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             return i
         }
         for (z, en, tr) in Self.placeEntries { m.addItem(zoneItem(z, en, tr)) }
-        let corners = NSMenuItem(title: L("Corners", "Köşeler"), action: nil, keyEquivalent: "")
+        let corners = NSMenuItem(title: L("Corners", "Köşeler", "四角"), action: nil, keyEquivalent: "")
         corners.image = Self.zoneIcon(.topLeft)
         let cm = NSMenu()
         cm.autoenablesItems = false

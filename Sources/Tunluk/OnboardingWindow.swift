@@ -478,7 +478,7 @@ private struct OnboardingView: View {
                 VStack(spacing: 0) {
                     logoView(108).scaleEffect(0.84 + 0.16 * logoIn)
                         .blur(radius: 8 * (1 - logoIn)).opacity(logoIn)
-                    (Text("Welcome to ").font(BrandFont.text(28, .medium)) + Text("Tunluk").font(BrandFont.wordmark(28)))
+                    (Text(L("Welcome to ", "Welcome to ", "欢迎使用 ")).font(BrandFont.text(28, .medium)) + Text("Tunluk").font(BrandFont.wordmark(28)))
                         .foregroundStyle(Silver.title)
                         .padding(.leading, 6).padding(.top, 34)
                         .blur(radius: 5 * (1 - textIn)).offset(y: 6 * (1 - textIn)).opacity(textIn)

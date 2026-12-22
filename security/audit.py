@@ -47,7 +47,7 @@ CHECKS = {
     'metadata': rb'GPS[L]atitude|GPS[L]ongitude|dc[:]creator|photoshop[:]AuthorsPosition',
 }
 # Deliberate credits. Only these exact texts are exempt, from the annotation and email rules.
-CREDITS = re.compile(rb'Made[ ]by JK(?=[.",\\])|Signed[ ]by JK(?= )|For the[ ]curious minds who look(?= )|this little Easter[ ]egg(?= )'
+CREDITS = re.compile(rb'Made[ ]by (?:JK|AliK)(?=[.",\\\x00])|Signed[ ]by JK(?= )|For the[ ]curious minds who look(?= )|this little Easter[ ]egg(?= )'
                      rb'|Co-Authored-By[:] Claude Sonnet 5[.]5(?: <noreply@anthropic[.]com>)?(?=\n|$)', re.I)
 
 

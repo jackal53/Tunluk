@@ -352,7 +352,7 @@ enum SettingsPage: Int, CaseIterable, Identifiable {
         case .snap: return L("Drag a window to a screen edge and it snaps into place.", "Pencereyi ekran kenarına sürükle, yerine otursun.")
         case .middleScroll: return L("Scroll by holding the middle mouse button and moving the mouse.", "Orta fare tuşunu basılı tutup fareyi oynatarak kaydır.")
         case .switcher: return L("Switch between individual windows, not just apps.", "Yalnızca uygulamalar arasında değil, tek tek pencereler arasında geç.")
-        case .system: return L("Settings for macOS’s own window tiling and corners.", "macOS’in kendi pencere döşemesi ve köşe ayarları.")
+        case .system: return L("Settings for macOS’s own window tiling.", "macOS’in kendi pencere döşemesi ayarları.")
         case .excluded: return L("Apps that Tunluk leaves alone.", "Tunluk’un dokunmadığı uygulamalar.")
         case .about: return L("Version, credits and uninstall.", "Sürüm, bilgiler ve kaldırma.")
         }
@@ -902,34 +902,11 @@ struct SettingsView: View {
                     .settingsRowTopLine()
             }
 
-            if #available(macOS 26, *) {
-                SGroup(L("Corners", "Köşeler")) {
-                    SRow(L("Window corner radius", "Pencere köşe yuvarlaklığı")) {
-                        Text(vm.cornerRadiusCustomized || vm.draggingRadius ? radiusLabel : L("Default", "Varsayılan"))
-                            .monospacedDigit()
-                            .foregroundColor(settingsHelp)
-                    }
-                    HStack(spacing: 16) {
-                        // Continuous (no ticks); the value is rounded to whole points when applied.
-                        Slider(value: $vm.cornerRadiusValue, in: 0...40, onEditingChanged: { editing in
-                            vm.draggingRadius = editing
-                            if !editing { vm.applyCornerRadius() }
-                        })
-                        .accessibilityLabel(Text(L("Window corner radius", "Pencere köşe yuvarlaklığı")))
-                        // Live preview: a small window whose corners follow the chosen radius (1 pt = 1 pt).
-                        CornerRadiusPreview(radius: vm.cornerRadiusValue.rounded())
-                            .opacity(vm.cornerRadiusCustomized || vm.draggingRadius ? 1 : 0.4)
-                    }
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                    .settingsRowTopLine()
-                    SInfoRow(L("Experimental macOS setting. macOS does not report its default value, so the preview stays dimmed until you set a radius. Support varies by app and macOS version. Some apps need to be reopened.",
-                               "Deneysel macOS ayarıdır. macOS kendi varsayılan değerini göstermez; bu yüzden ayar yapılmadığında “Varsayılan” yazar ve önizleme soluk kalır. Her uygulamada veya macOS sürümünde çalışmayabilir; bazı uygulamaları yeniden açmak gerekir."))
-                }
-            }
+            // Window corner radius lives in the beta only; Reset below still restores a radius set earlier.
 
             SGroup(L("Reset", "Sıfırla")) {
                 SRow(L("Back to macOS defaults", "macOS varsayılanlarına dön"),
-                     help: L("Restores the settings above.", "Yukarıdaki ayarları eski haline getirir.")) {
+                     help: L("Restores macOS settings that Tunluk changed.", "Tunluk’un değiştirdiği macOS ayarlarını eski haline getirir.", "将 Tunluk 更改过的 macOS 设置恢复为默认值。")) {
                     Button(L("Reset all", "Hepsini sıfırla")) { resetAllSystem() }
                         .buttonStyle(SettingsButton())
                         .disabled(!systemCustomized)
@@ -994,7 +971,7 @@ struct SettingsView: View {
                     Text(L("Version \(version)", "Sürüm \(version)", "版本 \(version)")).foregroundColor(settingsHelp)
                     Text(L("Drag windows to a screen edge to snap them into place.", "Pencereleri ekran kenarına sürükleyerek yerleştir."))
                         .multilineTextAlignment(.center).foregroundColor(settingsHelp)
-                    Text(L("Made by Ali K.", "Ali K. tarafından yapıldı.")).font(BrandFont.text(12)).foregroundColor(settingsHelp)
+                    Text(L("Made by AliK", "AliK tarafından yapıldı.")).font(BrandFont.text(12)).foregroundColor(settingsHelp)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 20)
