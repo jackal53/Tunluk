@@ -44,7 +44,7 @@ enum SystemWindowAppearance {
     private static let marginKey = "EnableTiledWindowMargins" as CFString
     private static let radiusKey = "NSConvolutionOverride1" as CFString
     private static let windowManager = "com.apple.WindowManager" as CFString
-    /// Set while a value written by Tunluk is in place, so uninstall resets only what Tunluk changed.
+    /// Set once Tunluk has written the setting, so uninstall resets only what Tunluk changed.
     private static let wroteMargins = "wroteTiledMargins"
     private static let wroteRadius = "wroteCornerRadius"
     /// macOS value before Tunluk's first write: "on", "off" or "absent".
@@ -59,11 +59,62 @@ enum SystemWindowAppearance {
         }
     }
 
-    static func restoreOnUninstall() {
-        if UserDefaults.standard.bool(forKey: wroteMargins) {
-            try? setTiledMargins(defaultTiledMargins)
+    /// Reverts only values Tunluk wrote and the user has not changed since. Failures are returned (and logged)
+    /// with a manual Terminal command; uninstall wipes the app's defaults afterwards, so there is no later retry.
+    ///
+    /// Observed on a real Mac (owner-verified, not re-run by us): deleting EnableTiledWindowMargins does NOT
+    /// bring the window margins back, writing an explicit `true` does. So when the margins key was absent
+    /// before Tunluk, uninstall writes `true`. The corner radius key is still deleted when it was absent.
+    static func restoreOnUninstall() -> [(id: SystemSettingID, outcome: SettingRestoreOutcome)] {
+        let results = SystemSettingRestore.restoreAll(store: Store())
+        for r in results {
+            switch r.outcome {
+            case .failed, .leftUserChanged, .leftUnverifiable, .restoredLegacy:
+                NSLog("Tunluk uninstall: %@ -> %@", r.id.rawValue, String(describing: r.outcome))
+            default: break
+            }
         }
-        if UserDefaults.standard.bool(forKey: wroteRadius) { try? setCornerRadius(nil) }
+        return results
+    }
+
+    /// UserDefaults-backed record: "wrote…" flag, "original…" and "written…" texts (absent key = unknown).
+    private struct Store: SystemSettingStore {
+        private func keys(_ id: SystemSettingID) -> (wrote: String, original: String, written: String, accepted: String, oldPrevious: String) {
+            switch id {
+            case .tiledMargins: return (wroteMargins, originalMargins, "writtenTiledMargins", "acceptedWrittenTiledMargins", "previousWrittenTiledMargins")
+            case .cornerRadius: return (wroteRadius, "originalCornerRadius", "writtenCornerRadius", "acceptedWrittenCornerRadius", "previousWrittenCornerRadius")
+            }
+        }
+        func read(_ id: SystemSettingID) -> SettingValue? {
+            switch id {
+            case .tiledMargins: return tiledMargins.map { .bool($0) }
+            case .cornerRadius: return cornerRadius.map { .number($0) }
+            }
+        }
+        func write(_ id: SystemSettingID, _ value: SettingValue?) throws {
+            switch (id, value) {
+            case (.tiledMargins, .bool(let b)?): try rawSetMargins(b)
+            case (.tiledMargins, nil): try rawSetMargins(nil)
+            case (.cornerRadius, .number(let n)?): try rawSetRadius(n)
+            case (.cornerRadius, nil): try rawSetRadius(nil)
+            default: throw AppearancePreferenceError.writeFailed
+            }
+        }
+        func record(_ id: SystemSettingID) -> SettingRecord? {
+            let k = keys(id), d = UserDefaults.standard
+            guard d.bool(forKey: k.wrote) else { return nil }
+            return SettingRecord(originalText: d.string(forKey: k.original), writtenText: d.string(forKey: k.written),
+                                 acceptedWrittenText: d.string(forKey: k.accepted) ?? d.string(forKey: k.oldPrevious))
+        }
+        func setRecord(_ id: SystemSettingID, _ record: SettingRecord?) {
+            let k = keys(id), d = UserDefaults.standard
+            d.set(record != nil, forKey: k.wrote)
+            // Unknown fields and a removed record must not leave stale texts behind.
+            if let t = record?.originalText { d.set(t, forKey: k.original) } else { d.removeObject(forKey: k.original) }
+            if let t = record?.writtenText { d.set(t, forKey: k.written) } else { d.removeObject(forKey: k.written) }
+            if let t = record?.acceptedWrittenText { d.set(t, forKey: k.accepted) } else { d.removeObject(forKey: k.accepted) }
+            d.removeObject(forKey: k.oldPrevious)   // dev-build key, superseded by `accepted`
+        }
     }
 
     static var tiledMargins: Bool? {
@@ -77,33 +128,48 @@ enum SystemWindowAppearance {
         return value.doubleValue
     }
 
-    /// Puts the default back; afterwards the setting counts as untouched (uninstall leaves it alone).
+    /// Puts the default back. The record stays (original kept), so uninstall can still restore the pre-Tunluk value.
     static func resetTiledMargins() throws {
         try setTiledMargins(defaultTiledMargins)
-        UserDefaults.standard.set(false, forKey: wroteMargins)
     }
 
     static func setTiledMargins(_ value: Bool?) throws {
-        if UserDefaults.standard.string(forKey: originalMargins) == nil {
-            let before = tiledMargins
-            UserDefaults.standard.set(before == nil ? "absent" : (before! ? "on" : "off"), forKey: originalMargins)
-        }
-        CFPreferencesSetValue(marginKey, value as CFPropertyList?, windowManager,
-                              kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
-        guard CFPreferencesSynchronize(windowManager, kCFPreferencesCurrentUser, kCFPreferencesAnyHost),
-              tiledMargins == value else { throw AppearancePreferenceError.writeFailed }
-        UserDefaults.standard.set(value != nil, forKey: wroteMargins)
+        try track(.tiledMargins, written: value.map { .bool($0) }) { try rawSetMargins(value) }
     }
 
     static func setCornerRadius(_ value: Double?) throws {
         if let value, (!value.isFinite || !(0.01...40).contains(value)) {
             throw AppearancePreferenceError.invalidRadius
         }
+        try track(.cornerRadius, written: value.map { .number($0) }) { try rawSetRadius(value) }
+    }
+
+    /// The record (original + intended value) is saved BEFORE the write: a write can throw after it changed
+    /// something, and nothing may go untracked.
+    private static func track(_ id: SystemSettingID, written: SettingValue?, write: () throws -> Void) throws {
+        let store = Store()
+        let previous = store.record(id)
+        let attempted = SettingRecord.next(existing: previous, before: store.read(id), written: written)
+        store.setRecord(id, attempted)
+        do { try write() } catch {
+            // The key may or may not have changed: re-read it and keep the record that matches reality.
+            store.setRecord(id, SettingRecord.afterFailedWrite(previous: previous, attempted: attempted, current: store.read(id)))
+            throw error
+        }
+    }
+
+    private static func rawSetMargins(_ value: Bool?) throws {
+        CFPreferencesSetValue(marginKey, value as CFPropertyList?, windowManager,
+                              kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        guard CFPreferencesSynchronize(windowManager, kCFPreferencesCurrentUser, kCFPreferencesAnyHost),
+              tiledMargins == value else { throw AppearancePreferenceError.writeFailed }
+    }
+
+    private static func rawSetRadius(_ value: Double?) throws {
         CFPreferencesSetValue(radiusKey, value.map { NSNumber(value: $0) } as CFPropertyList?,
                               kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
         guard CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost),
               cornerRadius == value else { throw AppearancePreferenceError.writeFailed }
-        UserDefaults.standard.set(value != nil, forKey: wroteRadius)
     }
 }
 

@@ -28,3 +28,8 @@
 - [ ] Esc iptali (Giriş İzleme izni gerekebilir)
 - [ ] İki monitör ortak sınırı (bekleme süresi)
 - [ ] İmza sertifikası kuruldu mu, izin derlemeler arasında kalıyor mu
+
+## Sonraki aşama notları (2026-12-21)
+- [ ] **Intel desteği:** 0.7.9 kaynağı bağımsız testte arm64 + x86_64 Universal Binary olarak derlendi; ancak `libswiftCompatibilityPacks.a` için x86_64 uyarısı görüldü. Dağıtım şu an yalnız arm64 (`build_app.sh --arch arm64`). Universal'e geçmeden uyarının kaynağı ve Intel'de çalışma test edilmeli.
+- [ ] **İmzalama:** `codesign --deep` kullanılmayacak (iç bileşenler ayrı ayrı, içten dışa imzalanmalı). Şu an `build_app.sh` `--deep` kullanmıyor.
+- [ ] **make_dmg.sh riski:** `make_dmg.sh` önce `build_app.sh`'i çağırıp uygulamayı yeniden derliyor. Developer ID ile imzalanmış/notarize edilmiş bir `.app` üretildikten sonra DMG yapılırsa imzalı çıktı yeniden derlenen imzasız/farklı imzalı kopyayla ezilir. Dağıtım çalışmasında DMG adımı derlemeden ayrılmalı (hazır `.app`'i alıp yalnız paketlemeli) ve paket sonrası imza doğrulanmalı.

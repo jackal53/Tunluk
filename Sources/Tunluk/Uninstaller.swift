@@ -45,11 +45,29 @@ enum Uninstaller {
     private static let flow = UninstallFlow()
 
     static func run() {
+        // Written in `prepare` and read in the completion; both run on the main thread, prepare first
+        // (flow.run calls prepare synchronously, before any worker/trash step is scheduled).
+        var settingFailures: [String] = []
         flow.run(bundleIDs: bundleIDs, runner: ResetRunner(), trash: AppTrash(),
                  worker: .global(qos: .userInitiated), prepare: {
-            SystemWindowAppearance.restoreOnUninstall()
+            settingFailures = SystemWindowAppearance.restoreOnUninstall().compactMap { r in
+                if case .failed(let why, let command) = r.outcome {
+                    let name = r.id == .tiledMargins
+                        ? L("Tiled window margins", "Döşenmiş pencere boşlukları")
+                        : L("Window corner radius", "Pencere köşe yarıçapı")
+                    return "\(name): \(why)\n  Terminal: \(command)"
+                }
+                return nil
+            }
             try? SMAppService.mainApp.unregister()
         }, cleanup: scheduleCleanup) { result in
+            if !settingFailures.isEmpty {
+                let a = NSAlert()
+                a.messageText = L("Some macOS settings couldn’t be restored", "Bazı macOS ayarları geri yüklenemedi")
+                a.informativeText = L("Restore these by hand in Terminal:\n", "Bunları Terminal'de elle geri yükleyin:\n")
+                    + settingFailures.joined(separator: "\n")
+                a.runModal()
+            }
             if let error = result.trashError {
                 let a = NSAlert()
                 a.messageText = L("Some files couldn’t be moved", "Bazı dosyalar taşınamadı")

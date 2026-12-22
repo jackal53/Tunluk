@@ -581,11 +581,85 @@ def _lex_py(t, name):
     return {'all': ''.join(chars)}, extra, []
 
 
-LEX = {'c': _lex_c, 'html': _lex_web, 'js': _lex_web, 'css': _lex_web, 'plist': _lex_plist, 'sh': _lex_sh, 'py': _lex_py}
-RULES = {'c': CR, 'html': JSR + HTMLR + CSSR + [URLR], 'js': JSR + [URLR], 'css': CSSR + [URLR], 'plist': PLR, 'sh': SHR, 'py': PYR}
+_ALLOWED_ON = {'push', 'pull_request'}
+
+
+def _yaml_triggers(raw, text):
+    """Allowlist for the `on:` events of a workflow (scalar, list, flow list and block forms)."""
+    if not re.search(r'(?m)^jobs[ \t]*:', raw):
+        return []
+    lines, out, found, pos = raw.split('\n'), [], False, 0
+    starts = [0]
+    for ln in lines:
+        starts.append(starts[-1] + len(ln) + 1)
+
+    def bad(i, why):
+        out.append((starts[i], 'workflow-trigger', 'HIGH', why))
+
+    for i, ln in enumerate(lines):
+        m = re.match(r'(?:on|"on"|\'on\')[ \t]*:(.*)$', ln)
+        if not m:
+            continue
+        found = True
+        rest = m.group(1).strip()
+        if rest:
+            names = [x.strip().strip('"\'') for x in rest.strip('[]').split(',')]
+            if not rest.startswith('{') and all(n in _ALLOWED_ON for n in names):
+                continue
+            bad(i, 'workflow event is not in the allowlist (push, pull_request)')
+            continue
+        block = []
+        for j in range(i + 1, len(lines)):
+            if lines[j].strip() and not lines[j][0].isspace():
+                break
+            if lines[j].strip():
+                block.append(j)
+        if not block:
+            bad(i, 'workflow has no readable on: events')
+            continue
+        ind = min(len(lines[j]) - len(lines[j].lstrip()) for j in block)
+        for j in block:
+            if len(lines[j]) - len(lines[j].lstrip()) != ind:
+                continue
+            e = re.match(r'[ \t]*(?:-[ \t]+)?["\']?([\w-]+)["\']?[ \t]*(?::|$)', lines[j])
+            if not (e and e.group(1) in _ALLOWED_ON):
+                bad(j, 'workflow event is not in the allowlist (push, pull_request)')
+    if not found:
+        out.append((0, 'workflow-trigger', 'HIGH', 'workflow has no on: events the audit can read'))
+    return out
+
+
+def _lex_yaml(t, name):
+    """YAML / GitHub workflow files. 'raw' keeps keys and values (comments blanked); 'all' also blanks the
+    leading `key:` of each line so a `run: <command>` value is checked like a shell line."""
+    raw = _lex_sh(t, name)[0]['all']
+    cmd = re.sub(r'(?m)^((?:[ \t]*-)*[ \t]*)([\w.-]+:[ \t]+)', lambda m: ' ' * len(m.group(1) + m.group(2)), raw)
+    return {'all': cmd, 'raw': raw}, _yaml_triggers(raw, t), []
+
+
+LEX = {'c': _lex_c, 'yaml': _lex_yaml, 'html': _lex_web, 'js': _lex_web, 'css': _lex_web, 'plist': _lex_plist, 'sh': _lex_sh, 'py': _lex_py}
+_PIN = (r'(?:\./\.github/actions/(?!\S*\.\.)[\w./-]+'
+        r'|actions/[\w-][\w.-]*(?:/(?!\S*\.\.)[\w./-]+)?@[0-9a-f]{40})')
+_YK = r'(?<![\w-])["\']?'
+YAMLR = [
+    SHR[0], SHR[1],
+    R('remote-url', 'HIGH', 'raw', URL, 'remote URL literal', _ns, I),
+    R('workflow-action', 'HIGH', 'raw', _YK + r'uses["\']?[ \t]*:(?![ \t]*["\']?' + _PIN + r'["\']?[ \t]*$)[^\n]*',
+      'action reference is not a local .github/actions path or an actions/ action pinned to a full commit SHA', None, M | I),
+    R('workflow-form', 'HIGH', 'raw', r'(?<![${])\{|^[ \t-]*\?[ \t]|"[^"\n]*\\[xuU][0-9a-fA-F]{2}',
+      'flow mapping, complex key or escaped key: not reviewable, use plain block YAML', None, M),
+    R('workflow-secret', 'HIGH', 'raw', r'\bsecrets\b|\bGITHUB_TOKEN\b|\bgithub\s*\.\s*token\b', 'workflow reads secrets or the token', None, I),
+    R('workflow-permission', 'HIGH', 'raw', _YK + r'[\w-]+["\']?[ \t]*:[ \t]*["\']?write(?:-all)?\b|\bpermissions\s*:\s*["\']?write-all', 'workflow requests write access', None, I),
+    R('workflow-container', 'HIGH', 'raw', _YK + r'(?:container|services|image)["\']?[ \t]*:', 'workflow pulls a container image', None, I),
+    R('workflow-runner', 'HIGH', 'raw', _YK + r'runs-on["\']?[ \t]*:(?![ \t]*["\']?(?:macos-26|macos-latest)["\']?[ \t]*$)[^\n]*',
+      'runs-on is not a GitHub-hosted macos-26 or macos-latest runner', None, M | I),
+    R('workflow-shell', 'HIGH', 'raw', _YK + r'shell["\']?[ \t]*:', 'custom shell for a run step', None, I),
+    R('workflow-fetch', 'HIGH', 'all', r'\bswift[ \t]+package\b|\bxcodebuild\b[^\n]*-resolvePackageDependencies', 'resolves or manages package dependencies (network)'),
+]
+RULES = {'c': CR, 'yaml': YAMLR, 'html': JSR + HTMLR + CSSR + [URLR], 'js': JSR + [URLR], 'css': CSSR + [URLR], 'plist': PLR, 'sh': SHR, 'py': PYR}
 _SUF = {}
 for _l, _s in (('c', '.swift .m .mm .c .h .cc .cpp'), ('js', '.js .mjs'), ('html', '.html .htm .svg'), ('css', '.css'),
-               ('plist', '.plist .entitlements .xcconfig'), ('sh', '.sh .bash'), ('py', '.py')):
+               ('plist', '.plist .entitlements .xcconfig'), ('sh', '.sh .bash'), ('py', '.py'), ('yaml', '.yml .yaml')):
     _SUF.update({x: _l for x in _s.split()})
 _MAGIC = {'.png': (b'\x89PNG\r\n\x1a\n',), '.icns': (b'icns',), '.tiff': (b'II*\0', b'MM\0*'), '.tif': (b'II*\0', b'MM\0*'),
           '.gif': (b'GIF87a', b'GIF89a'), '.jpg': (b'\xff\xd8\xff',), '.jpeg': (b'\xff\xd8\xff',)}
@@ -695,7 +769,7 @@ def _ignored(root, tracked):
         top = Path(d) == root
         ds[:] = sorted(x for x in ds if x != '__pycache__' and not (top and x in ('.git', '.build', 'build', '.swiftpm')))
         rel = Path(d).relative_to(root)
-        out += [(rel / x).as_posix() for x in fs + [x for x in ds if os.path.islink(os.path.join(d, x))] if x != '.DS_Store']
+        out += [(rel / x).as_posix() for x in fs + [x for x in ds if os.path.islink(os.path.join(d, x))] if x != '.DS_Store' and not (top and x == '.git')]
     return sorted(x for x in out if x not in tracked)
 
 
@@ -849,6 +923,15 @@ EXCEPTIONS.extend([
     E('Sources/Tunluk/Bench.swift', 'process-path',
       'process.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/TunlukBenchTarget")', 2,
       'Benchmark harness compiled only under tunluk_dev (whole file is inside #if tunluk_dev): spawns the bundled TunlukBenchTarget helper; absent from release builds.'),
+    E('Sources/Tunluk/PlacementAssistController.swift', 'dynamic-url',
+      'let browserBundles = Set(NSWorkspace.shared.urlsForApplications(toOpen: URL(string: "https:")!)', 1,
+      'Scheme only, no host. Passed to NSWorkspace.urlsForApplications(toOpen:), a local LaunchServices lookup of installed browsers (used to tell browsers from other apps); never opened or loaded.'),
+    E('Sources/Tunluk/PlacementAssistController.swift', 'url-scheme',
+      'let browserBundles = Set(NSWorkspace.shared.urlsForApplications(toOpen: URL(string: "https:")!)', 1,
+      'Scheme only, no host. Passed to NSWorkspace.urlsForApplications(toOpen:), a local LaunchServices lookup of installed browsers (used to tell browsers from other apps); never opened or loaded.'),
+    E('.github/ISSUE_TEMPLATE/config.yml', 'remote-url',
+      'url: htt' 'ps://github.com/jackal53/Tunluk/discussions', 1,
+      'Contact link shown by the GitHub issue chooser (GitHub renders it in the browser); nothing in the app or in CI fetches it.'),
     E('Sources/Tunluk/MiddleScrollController.swift', 'dynamic-url',
       'guard let web = URL(string: "https:") else { return false }', 1,
       'Scheme only, no host. Passed to NSWorkspace.urlsForApplications(toOpen:), a local LaunchServices lookup of installed browsers; never opened or loaded.'),
@@ -857,13 +940,13 @@ EXCEPTIONS.extend([
       'Scheme only, no host. Passed to NSWorkspace.urlsForApplications(toOpen:), a local LaunchServices lookup of installed browsers; never opened or loaded.'),
     E('Sources/Tunluk/OnboardingWindow.swift', 'process',
       'let process = Process()', 1,
-      'ffmpeg fallback for rendering the onboarding video; inside #if tunluk_dev (lines 103-222), so not compiled into release builds.'),
+      'ffmpeg fallback for rendering the onboarding video; inside #if tunluk_dev (lines 110-230), so not compiled into release builds.'),
     E('Sources/Tunluk/OnboardingWindow.swift', 'process-args',
-      'process.arguments = ["-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pixel_format", "rgba", "-video_size", "1520x1040", "-framerate", "30", "-i", "pipe:0", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", url.path]', 1,
-      'ffmpeg fallback for rendering the onboarding video; inside #if tunluk_dev (lines 103-222), so not compiled into release builds.'),
+      'process.arguments = ["-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pixel_format", "rgba", "-video_size", "1520x1184", "-framerate", "30", "-i", "pipe:0", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", url.path]', 1,
+      'ffmpeg fallback for rendering the onboarding video; inside #if tunluk_dev (lines 110-230), so not compiled into release builds.'),
     E('Sources/Tunluk/OnboardingWindow.swift', 'process-path',
       'process.executableURL = URL(fileURLWithPath: executable)', 1,
-      'ffmpeg fallback for rendering the onboarding video; inside #if tunluk_dev (lines 103-222), so not compiled into release builds.'),
+      'ffmpeg fallback for rendering the onboarding video; inside #if tunluk_dev (lines 110-230), so not compiled into release builds.'),
     E('Sources/Tunluk/OnboardingWindow.swift', 'unreviewed-module',
       'import WebKit', 1,
       'WebKit hosts the bundled intro film; the page is a local file, loaded with a non-persistent data store, and the navigation delegate cancels everything except that file.'),

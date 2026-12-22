@@ -1,5 +1,23 @@
 # Test raporu
 
+## 0.7.10 hazırlığı (2026-12-21) — gerçek sonuçlar
+
+Ortam: macOS 27.2, yalnız Command Line Tools (Xcode yok). `swift test` / tam XCTest **çalıştırılamadı**: CLT'de XCTest yok.
+
+| Ne | Komut | Sonuç |
+|---|---|---|
+| Güvenlik birim testleri | `python3 -m unittest discover -s security -p 'test_*.py'` | 44/44 geçti (önceki 40 + 4 yeni; yeni workflow testi alt testlerle her bypass'ı ayrı dener). Öncesi: 40'tan 1'i başarısız (`test_repo_clean`, 7 bulgu). |
+| Ağ denetimi | `python3 security/network_audit.py` | 0 bulgu (öncesi 7). |
+| TunlukCore mantık testleri | `scripts/run_core_tests.py` (proje dışı yardımcı; XCTest kaynaklarını `swiftc` ile çalıştırır) | 155/155 geçti: 119 mevcut + 36 yeni (`SystemSettingRestoreTests`). Tam XCTest değildir. Pencere boşlukları: özgün değer yoksa kaldırmada `true` yazılır (silmek boşlukları geri getirmiyor — sahibi gerçek Mac'te doğruladı, biz yeniden çalıştırmadık); köşe yarıçapı yine anahtarı siler. Zincirleme başarısız yazmalarda (A→B✗→C✗) Tunluk'un önceki değerleri sınırlı `acceptedWritten` kümesinde tutulur. |
+| Sürüm derlemesi | `bash scripts/build_app.sh` | Derlendi ve imza doğrulandı (yerel "Tunluk Dev"). Uygulama kurulmadı/açılmadı. |
+| Bench dağıtımda var mı | release derleme + `nm`/`strings` | Yok: `Bench` sembolü, `TUNLUK_BENCH`, `tunluk_render` 0 eşleşme; kurulu 0.7.9 ikilisinde de 0. `Bench.swift` ve çağrıları `#if tunluk_dev` içinde, `build_app.sh` bu bayrağı vermiyor. |
+| CI (`.github/workflows/ci.yml`) | — | **Çalıştırılmadı** (GitHub'a gönderilmedi). `macos-26` + Xcode 26.6 seçimi runner-images README'sinden doğrulandı, iş akışının kendisi doğrulanmadı. |
+
+Çalıştırılmayan / doğrulanmayan:
+- Tam XCTest (`swift test`): Xcode gerekir; CI'da çalışacak şekilde ayarlandı ama hiç koşmadı.
+- Kaldırmada macOS ayarlarının gerçek geri yüklenmesi (`CFPreferences`): testler sahte depoyla; gerçek `com.apple.WindowManager` / genel alan elle denenmedi. Kenar boşluğu anahtarı silindiğinde macOS'un davranışı doğrulanmadı.
+- Manuel UX senaryoları (aşağıdaki tablo) bu turda çalıştırılmadı.
+
 ## Otomatik (TunlukCore, XCTest)
 28 Kasım 2026'da Mac'te `swift test` çalıştırıldı. Etkin Command Line Tools kurulumunda `XCTest` bulunamadığı için `TunlukCoreTests` derlenemedi ve hiçbir test çalışmadı. Tam Xcode seçildiğinde komut yeniden çalıştırılmalı.
 Kod incelemesi (derleyicisiz, 2026-11-25): 2 kesin derleme hatası bulundu ve düzeltildi; test beklentileri elle yeniden hesaplandı, hepsi tutarlı.

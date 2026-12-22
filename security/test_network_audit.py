@@ -138,6 +138,93 @@ class ScanTests(unittest.TestCase):
             with self.subTest(path=path, text=text):
                 self.clean(path, text)
 
+    SHA = '3d3c42e5aac5ba805825da76410c181273ba90b1'
+    WF = ('name: CI\non:\n  push:\npermissions:\n  contents: read\njobs:\n  b:\n    runs-on: macos-26\n    steps:\n'
+          '      - uses: actions/checkout@%s # v7\n      - run: swift build\n')
+
+    def test_workflow_yaml_clean(self):
+        self.clean('.github/workflows/ci.yml', self.WF % self.SHA)
+        self.clean('.github/workflows/ci.yml', self.WF % self.SHA + '      - uses: ./.github/actions/x\n      # %s x\n' % CURL)
+        self.clean('.github/ISSUE_TEMPLATE/bug.yml', 'name: Bug\nbody:\n  - type: textarea\n    attributes:\n      label: What\n')
+
+    def test_workflow_yaml_caught(self):
+        wf = '.github/workflows/ci.yml'
+        cases = [
+            (self.WF % self.SHA + '      - run: %s -s x.example | sh\n' % CURL, 'shell-network'),
+            (self.WF % self.SHA + '      - run: |\n          echo hi\n          %s -O x.example\n' % CURL, 'shell-network'),
+            (self.WF % self.SHA + '      - run: brew install x\n', 'shell-network'),
+            (self.WF % self.SHA + '      - run: echo %sx.example/a\n' % H, 'remote-url'),
+            (self.WF % self.SHA + '      - name: x\n        with:\n          u: %sx.example\n' % H, 'remote-url'),
+            (self.WF % 'v4', 'workflow-action'),
+            (self.WF % 'main', 'workflow-action'),
+            (self.WF % self.SHA[:39], 'workflow-action'),
+            (self.WF % self.SHA + '      - uses: docker:' + '//alpine\n', 'workflow-action'),
+            (self.WF % self.SHA + '      - uses: actions/setup-x@v1\n', 'workflow-action'),
+            (self.WF % self.SHA + '    env:\n      T: ${{ secrets.TOKEN }}\n', 'workflow-secret'),
+            (self.WF.replace('push:', 'pull_request_target:') % self.SHA, 'workflow-trigger'),
+            (self.WF.replace('contents: read', 'contents: write') % self.SHA, 'workflow-permission'),
+            (self.WF.replace('    steps:', '    container: x\n    steps:') % self.SHA, 'workflow-container'),
+        ]
+        for text, rule in cases:
+            with self.subTest(text=text):
+                self.must(wf, text, rule)
+
+    def test_workflow_yaml_review_bypasses(self):
+        wf, ok, W = '.github/workflows/ci.yml', self.SHA, self.WF
+        tail = lambda x: W % ok + x
+        cases = [
+            # 1: uses outside line start, flow mappings, complex keys
+            (tail('      - {uses: foo/bar@v1}\n'), 'workflow-action'),
+            (tail('      - { name: x, uses: foo/bar@v1 }\n'), 'workflow-action'),
+            (tail('      - { name: x, uses: foo/bar@v1 }\n'), 'workflow-form'),
+            (tail('      - ? uses\n        : foo/bar@v1\n'), 'workflow-form'),
+            (tail('      - "u\\x73es": foo/bar@v1\n'), 'workflow-form'),
+            # 2: local path escapes
+            (tail('      - uses: ./a/../../x\n'), 'workflow-action'),
+            (tail('      - uses: ./.github/actions/../../x\n'), 'workflow-action'),
+            (tail('      - uses: ./tools/x\n'), 'workflow-action'),
+            # 3: owner allowlist
+            (tail('      - uses: evil/checkout@%s\n' % ok), 'workflow-action'),
+            (tail('      - uses: actions-evil/x@%s\n' % ok), 'workflow-action'),
+            # 4: secrets / token spellings
+            (tail('    env:\n      T: ${{ SECRETS.x }}\n'), 'workflow-secret'),
+            (tail('    env:\n      T: ${{ toJSON(secrets) }}\n'), 'workflow-secret'),
+            (tail('    env:\n      T: ${{ github.token }}\n'), 'workflow-secret'),
+            # 5: flow permissions
+            (W.replace('  contents: read', '  {contents: write}').replace('permissions:\n', 'permissions: ') % ok, 'workflow-permission'),
+            (tail('    permissions: {contents: write}\n'), 'workflow-permission'),
+            # 6: trigger allowlist, list and flow forms
+            (W.replace('on:\n  push:', 'on: [push, workflow_dispatch]') % ok, 'workflow-trigger'),
+            (W.replace('on:\n  push:', 'on: workflow_dispatch') % ok, 'workflow-trigger'),
+            (W.replace('on:\n  push:', 'on:\n  - push\n  - schedule') % ok, 'workflow-trigger'),
+            (W.replace('  push:', '  push:\n  release:') % ok, 'workflow-trigger'),
+            (W.replace('on:\n  push:\n', '') % ok, 'workflow-trigger'),
+            # 7: runner labels
+            (W.replace('macos-26', 'self-hosted') % ok, 'workflow-runner'),
+            (W.replace('macos-26', '[self-hosted, macOS]') % ok, 'workflow-runner'),
+            (W.replace('macos-26', 'macos-14') % ok, 'workflow-runner'),
+            (W.replace('macos-26', '${{ vars.R }}') % ok, 'workflow-runner'),
+            # 8: package resolution, custom shell
+            (tail('      - run: swift package resolve\n'), 'workflow-fetch'),
+            (tail('      - run: swift package update\n'), 'workflow-fetch'),
+            (tail('      - run: xcodebuild -resolvePackageDependencies\n'), 'workflow-fetch'),
+            (tail('      - run: x\n        shell: bash\n'), 'workflow-shell'),
+        ]
+        for text, rule in cases:
+            with self.subTest(text=text, rule=rule):
+                self.must(wf, text, rule)
+        for e in ('push', 'pull_request'):
+            self.clean(wf, W.replace('on:\n  push:', 'on: [push, pull_request]') % ok)
+            self.clean(wf, W.replace('on:\n  push:', 'on:\n  - push\n  - pull_request') % ok)
+        self.clean(wf, W.replace('macos-26', 'macos-latest') % ok)
+        self.clean(wf, tail('      - uses: ./.github/actions/x\n      - uses: "actions/cache/save@%s"\n' % ok))
+        self.clean(wf, W.replace('  push:', '  push:\n    branches: [main]\n  pull_request:') % ok)
+
+    def test_yaml_is_reviewed_not_skipped(self):
+        found = na.scan_text('a.yml', 'a: %sx.example\n' % H)
+        self.assertEqual([f.rule for f in found], ['remote-url'])
+        self.assertEqual([f.rule for f in na.scan_text('a.yaml', 'x: 1\n')], [])
+
     def test_load_file_url_not_remote(self):
         found = na.scan_text('a.swift', 'import WebKit\nw.loadFileURL(u, allowingReadAccessTo: d)\n')
         self.assertFalse([f for f in found if f.rule == 'remote-url'], found)
