@@ -10,7 +10,7 @@ if [ -z "${SIGN_ID:-}" ]; then
     SIGN_ID="Tunluk Dev"
   else
     SIGN_ID="-"
-    echo "Not: ad-hoc imza. İzni her derlemede yeniden vermemek için bir kez: bash scripts/setup_signing.sh"
+    echo "Note: ad-hoc signing. To avoid re-granting the permission after every build, run once: bash scripts/setup_signing.sh"
   fi
 fi
 swift build -c release --arch arm64 --product Tunluk --disable-sandbox -debug-info-format none 2>&1 | grep -v "ld: warning: search path" | tail -20
@@ -40,6 +40,6 @@ if [ -n "${LEAF:-}" ]; then
 else
   codesign --force --options runtime --sign "$SIGN_ID" --identifier com.jk.tunluk "$APP"
 fi
-codesign --verify --strict "$APP" || { echo "HATA: imza doğrulanamadı: $APP" >&2; exit 1; }
-echo "OK: $APP (imza: $SIGN_ID)"
+codesign --verify --strict "$APP" || { echo "ERROR: signature verification failed: $APP" >&2; exit 1; }
+echo "OK: $APP (signed with: $SIGN_ID)"
 

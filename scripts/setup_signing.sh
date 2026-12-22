@@ -6,7 +6,7 @@
 set -euo pipefail
 NAME="Tunluk Dev"
 if security find-identity -v -p codesigning | grep -q "$NAME"; then
-  echo "Sertifika zaten var: $NAME"; exit 0
+  echo "Certificate already exists: $NAME"; exit 0
 fi
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -29,4 +29,4 @@ openssl pkcs12 -export -inkey "$TMP/key.pem" -in "$TMP/cert.pem" -name "$NAME" \
 KC="$HOME/Library/Keychains/login.keychain-db"
 security import "$TMP/id.p12" -k "$KC" -P Tunluk -T /usr/bin/codesign
 security add-trusted-cert -r trustRoot -p codeSign -k "$KC" "$TMP/cert.pem"
-security find-identity -v -p codesigning | grep "$NAME" && echo "Hazır: $NAME"
+security find-identity -v -p codesigning | grep "$NAME" && echo "Ready: $NAME"

@@ -115,4 +115,4 @@ tiff.arguments = ["-cathidpicheck", output.appendingPathComponent("background.pn
                   "-out", output.appendingPathComponent("background.tiff").path]
 try tiff.run(); tiff.waitUntilExit()
 guard tiff.terminationStatus == 0 else { throw NSError(domain: "tunluk_dmg", code: 3) }
-print("OK: Resources/dmg/background.png, background@2x.png ve background.tiff")
+print("OK: Resources/dmg/background.png, background@2x.png and background.tiff")

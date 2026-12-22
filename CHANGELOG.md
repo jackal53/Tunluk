@@ -1,43 +1,43 @@
 # Changelog
 
-## 0.7.10 — Çince ve güvenli kaldırma
+## 0.7.10 — Simplified Chinese and safer uninstall
 
-- Basitleştirilmiş Çince dil desteği: kurulum, Ayarlar, menü çubuğu ve pencere değiştirici (Ayarlar → Genel → Dil). Çince çeviri: AeroCrafter.
-- Pencere köşe yuvarlaklığı ayarı kararlı sürümden kaldırıldı (deneysel; yalnız betada). Daha önce ayarlanmış yuvarlaklık macOS Sistemi → Hepsini sıfırla ile ya da kaldırırken geri alınır.
-- Yapan adı her yerde "AliK" olarak güncellendi (Hakkında, README, uygulama bilgisi).
-- Kaldırırken Tunluk'un değiştirdiği macOS ayarları doğru geri yüklenir; kullanıcının sonradan yaptığı ayarlara dokunulmaz, geri yüklenemeyen ayar için Terminal komutu gösterilir.
+- Simplified Chinese language support: onboarding, Settings, menu bar and window switcher (Settings → General → Language). Chinese translation: AeroCrafter.
+- The window corner rounding setting was removed from the stable release (experimental; beta only). Rounding you set earlier is restored via macOS System → Reset all, or when you uninstall.
+- The author name is now "AliK" everywhere (About, README, app info).
+- Uninstalling now correctly restores the macOS settings Tunluk changed; settings you changed afterwards are left alone, and a Terminal command is shown for any setting that cannot be restored.
 
-## 0.7.9 — Kurulum ve açık görünüm
+## 0.7.9 — Onboarding and light appearance
 
-- Ayarlar sistemin açık/koyu görünümünü izliyor. Kurulum varsayılan koyu; sağ üstteki güneş/ay düğmesiyle açık yapılabilir. Kurulum ekranlarında her şey köşe çizgilerinin içinde. README görselleri GitHub açık temasına da uyuyor.
-- Kurulumda "Tercihlerini belirle" adımına Orta tuşla kaydırma anahtarı eklendi (varsayılan kapalı); altında nerede çalıştığını, oyun/tasarım/3B uygulamalarında kendiliğinden kapalı olduğunu ve Ayarlar'dan nasıl kapatılacağını anlatan kısa not var.
+- Settings follows the system light/dark appearance. Onboarding is dark by default and can be switched to light with the sun/moon button at the top right. All onboarding content now sits inside the corner lines. README images also match GitHub's light theme.
+- Added a Middle-button scrolling switch to the "Choose your preferences" onboarding step (off by default), with a short note on where it works, that it is automatically off in games and design/3D apps, and how to turn it off in Settings.
 
-## 0.7.8 — Yeni Ayarlar ve menü
+## 0.7.8 — New Settings and menu
 
-- Menü çubuğu menüsü yeniden yapıldı: logolu durum başlığı ve açma/kapama anahtarı (menü kapanmadan canlı güncellenir), öndeki uygulamanın penceresini yarım/köşe/tam ekran/ortaya yerleştiren "Yerleştir" alt menüsü, uygulama bazında "için kapat", süreli "Duraklat" (1 saat / yarına kadar; uyandırmada ve açılışta da kontrol edilir) ve "Şimdi devam et". Menüden "Tunluk Hakkında" kaldırıldı (Ayarlar'da var). Duraklatılmış ya da izin eksikken menü çubuğu simgesinde küçük nokta görünür.
-- Ayarlar penceresi yeniden tasarlandı: gruplu kartlar, her ayarın altında kendi açıklaması, yerleştirme sayfası bölümlere ayrıldı. Orta tuşla kaydırma kendi sayfasına taşındı; "Sürükleyerek yerleştirme" ana anahtarı Yerleştirme sayfasında. Pencere Değiştirici'de boyut için etiketli seçici ve "İzinler" kartı, "Görünüm" sayfası "macOS Sistemi" oldu, Kaldır düğmesi "Tehlikeli bölge" kartında.
-- Pencere Değiştirici boyut önizlemesi minik bir panel; macOS Sistemi sayfasında döşeme boşluğu ve köşe yuvarlaklığı için animasyonlu önizlemeler. Tunluk'un pencere boşluğu ile macOS döşeme boşluğu açıklamaları netleşti. Yapan: AliK
+- Rebuilt the menu bar menu: a status header with logo and on/off switch (updates live without closing the menu), a "Place" submenu that puts the front app's window in a half, corner, full screen or center, per-app "Turn off in", a timed "Pause" (1 hour / until tomorrow; also checked on wake and launch) and "Resume now". "About Tunluk" was removed from the menu (it is in Settings). A small dot appears on the menu bar icon while paused or when a permission is missing.
+- Redesigned the Settings window: grouped cards, a description under each setting, and a Snapping page split into sections. Middle-button scrolling moved to its own page; the "Drag to snap" master switch is on the Snapping page. Window Switcher has a labeled size picker and a "Permissions" card, the "Appearance" page is now "macOS System", and the Uninstall button is in a "Danger zone" card.
+- The Window Switcher size preview is a miniature panel; the macOS System page has animated previews for tiling gap and corner rounding. Clearer descriptions of Tunluk's window gap versus the macOS tiling gap.
 
-## 0.7.7 — Akıcı geçişler
+## 0.7.7 — Smoother switching
 
-- Orta tuşla kaydırma artık varsayılan olarak her uygulamada, işaretçi kaydırılabilir içerikteyken çalışır. Oyunlar, tasarım/3B/video uygulamaları, tam ekran pencereler ve düğme/araç çubuğu üzerindeki tıklamalar otomatik atlanır. Ayarlar'da "Her zaman açık" ve "Asla" listeleri var.
-- Pencere değiştirici (Command+Tab) ve yerleştirme yardımcısı pencereleri gerçek en-boy oranıyla, düzenli satırlar halinde gösteriyor; tam ekran video önizlemeleri düzgün.
-- Yerleştirme yardımcısında tarayıcılar önce, sonra en son kullanılanlar; boş alana tıklayınca o taraf boş kalır.
-- Başka ekrandan büyütülmüş pencere (ör. tarayıcı) seçilince doğru boyuta yerleşiyor.
-- İki ekranın ortak kenarında önizleme 40 pt bantta çıkıyor. İsteğe bağlı "Ekran kenarında yapış" Ayarlar'da (varsayılan kapalı).
+- Middle-button scrolling now works by default in every app while the pointer is over scrollable content. Games, design/3D/video apps, full-screen windows and clicks on buttons or toolbars are skipped automatically. Settings has "Always on in" and "Never in" lists.
+- The window switcher (Command+Tab) and snap assist show windows at their true aspect ratio in tidy rows; full-screen video previews render correctly.
+- Snap assist lists browsers first, then the most recently used; clicking empty space leaves that side empty.
+- Picking a maximized window (e.g. a browser) from another display now snaps it to the correct size.
+- On the shared edge of two displays, the preview appears within a 40 pt band. Optional "Sticky display edges" in Settings (off by default).
 
-## 0.7.6 — Küçük düzeltmeler
+## 0.7.6 — Small fixes
 
-- Küçük hatalar düzeltildi.
-- Yeni kurulumda pencere boşluğu varsayılan olarak 4 pt.
-- Kurulumda Ekran Kaydı izni de soruluyor (pencere değiştirici küçük resimleri için, isteğe bağlı).
-- Kaldırınca macOS döşeme kenar boşluğu ayarı, Tunluk'tan önceki haline dönüyor.
-- İsteğe bağlı: macOS'un Fn+Control+ok kısayolları Tunluk'un boşluk ayarıyla yerleşebilir (Ayarlar'dan açılır, varsayılan kapalı).
+- Fixed minor bugs.
+- New installs default to a 4 pt window gap.
+- Onboarding also asks for Screen Recording permission (optional, for window switcher thumbnails).
+- Uninstalling returns the macOS tiling margin setting to its state before Tunluk.
+- Optional: macOS's Fn+Control+arrow shortcuts can use Tunluk's gap setting (enable in Settings, off by default).
 
-## 0.7.5 — İlk açık kaynak sürümü
+## 0.7.5 — First open-source release
 
-- Kaynak kod GPLv3 altında katkıya açıldı.
-- Pencere değiştirici kapandığında önizlemeler ve arama metni temizleniyor.
-- Tanıtım ekranı geçici veri deposu kullanıyor. Yerel gezinme ve çevrimdışı çalışma kontrolleri eklendi.
-- Sürükleme ve ekranlar arası yerleştirme davranışları düzeltildi.
-- Bu sürüm kaynak kod olarak dağıtılıyor. Derleme talimatları README dosyasında.
+- Source code opened to contributions under GPLv3.
+- Previews and search text are cleared when the window switcher closes.
+- The intro screen uses a non-persistent data store. Added local navigation and offline operation checks.
+- Fixed dragging and cross-display snapping behavior.
+- This release is distributed as source code. Build instructions are in the README.

@@ -1,107 +1,107 @@
-# Test raporu
+# Test report
 
-## 0.7.10 hazırlığı (2026-12-21) — gerçek sonuçlar
+## 0.7.10 preparation (2026-12-21) — actual results
 
-Ortam: macOS 27.2, yalnız Command Line Tools (Xcode yok). `swift test` / tam XCTest **çalıştırılamadı**: CLT'de XCTest yok.
+Environment: macOS 27.2, Command Line Tools only (no Xcode). `swift test` / full XCTest **could not be run**: CLT has no XCTest.
 
-| Ne | Komut | Sonuç |
+| What | Command | Result |
 |---|---|---|
-| Güvenlik birim testleri | `python3 -m unittest discover -s security -p 'test_*.py'` | 44/44 geçti (önceki 40 + 4 yeni; yeni workflow testi alt testlerle her bypass'ı ayrı dener). Öncesi: 40'tan 1'i başarısız (`test_repo_clean`, 7 bulgu). |
-| Ağ denetimi | `python3 security/network_audit.py` | 0 bulgu (öncesi 7). |
-| TunlukCore mantık testleri | `scripts/run_core_tests.py` (proje dışı yardımcı; XCTest kaynaklarını `swiftc` ile çalıştırır) | 155/155 geçti: 119 mevcut + 36 yeni (`SystemSettingRestoreTests`). Tam XCTest değildir. Pencere boşlukları: özgün değer yoksa kaldırmada `true` yazılır (silmek boşlukları geri getirmiyor — sahibi gerçek Mac'te doğruladı, biz yeniden çalıştırmadık); köşe yarıçapı yine anahtarı siler. Zincirleme başarısız yazmalarda (A→B✗→C✗) Tunluk'un önceki değerleri sınırlı `acceptedWritten` kümesinde tutulur. |
-| Sürüm derlemesi | `bash scripts/build_app.sh` | Derlendi ve imza doğrulandı (yerel "Tunluk Dev"). Uygulama kurulmadı/açılmadı. |
-| Bench dağıtımda var mı | release derleme + `nm`/`strings` | Yok: `Bench` sembolü, `TUNLUK_BENCH`, `tunluk_render` 0 eşleşme; kurulu 0.7.9 ikilisinde de 0. `Bench.swift` ve çağrıları `#if tunluk_dev` içinde, `build_app.sh` bu bayrağı vermiyor. |
-| CI (`.github/workflows/ci.yml`) | — | **Çalıştırılmadı** (GitHub'a gönderilmedi). `macos-26` + Xcode 26.6 seçimi runner-images README'sinden doğrulandı, iş akışının kendisi doğrulanmadı. |
+| Security unit tests | `python3 -m unittest discover -s security -p 'test_*.py'` | 44/44 passed (previous 40 + 4 new; the new workflow test tries each bypass separately with subtests). Before: 1 of 40 failed (`test_repo_clean`, 7 findings). |
+| Network audit | `python3 security/network_audit.py` | 0 findings (7 before). |
+| TunlukCore logic tests | `scripts/run_core_tests.py` (helper outside the project; runs the XCTest sources with `swiftc`) | 155/155 passed: 119 existing + 36 new (`SystemSettingRestoreTests`). Not a full XCTest. Window gaps: if there was no original value, `true` is written on uninstall (deleting does not bring the gaps back — the owner verified this on a real Mac, we did not rerun it); corner radius still deletes the key. On chained failed writes (A→B✗→C✗), Tunluk's earlier values are kept in the bounded `acceptedWritten` set. |
+| Release build | `bash scripts/build_app.sh` | Built and signature verified (local "Tunluk Dev"). The app was not installed/launched. |
+| Is Bench in the distribution | release build + `nm`/`strings` | No: `Bench` symbol, `TUNLUK_BENCH`, `tunluk_render` 0 matches; also 0 in the installed 0.7.9 binary. `Bench.swift` and its calls are inside `#if tunluk_dev`, and `build_app.sh` does not pass this flag. |
+| CI (`.github/workflows/ci.yml`) | — | **Not run** (not pushed to GitHub). The `macos-26` + Xcode 26.6 choice was verified from the runner-images README; the workflow itself was not verified. |
 
-Çalıştırılmayan / doğrulanmayan:
-- Tam XCTest (`swift test`): Xcode gerekir; CI'da çalışacak şekilde ayarlandı ama hiç koşmadı.
-- Kaldırmada macOS ayarlarının gerçek geri yüklenmesi (`CFPreferences`): testler sahte depoyla; gerçek `com.apple.WindowManager` / genel alan elle denenmedi. Kenar boşluğu anahtarı silindiğinde macOS'un davranışı doğrulanmadı.
-- Manuel UX senaryoları (aşağıdaki tablo) bu turda çalıştırılmadı.
+Not run / not verified:
+- Full XCTest (`swift test`): requires Xcode; configured to run in CI but has never run.
+- Actual restoration of macOS settings on uninstall (`CFPreferences`): tests use a fake store; the real `com.apple.WindowManager` / global domain was not tried by hand. macOS behavior when the edge gap key is deleted was not verified.
+- Manual UX scenarios (table below) were not run in this round.
 
-## Otomatik (TunlukCore, XCTest)
-28 Kasım 2026'da Mac'te `swift test` çalıştırıldı. Etkin Command Line Tools kurulumunda `XCTest` bulunamadığı için `TunlukCoreTests` derlenemedi ve hiçbir test çalışmadı. Tam Xcode seçildiğinde komut yeniden çalıştırılmalı.
-Kod incelemesi (derleyicisiz, 2026-11-25): 2 kesin derleme hatası bulundu ve düzeltildi; test beklentileri elle yeniden hesaplandı, hepsi tutarlı.
-Açık risk: sürükleme başında AX ile boyut/konum değiştirmenin (restore) bazı uygulamalarda geri sıçraması — elle test edilmeli.
+## Automated (TunlukCore, XCTest)
+`swift test` was run on a Mac on 28 November 2026. Because `XCTest` was not found in the active Command Line Tools installation, `TunlukCoreTests` did not compile and no tests ran. The command should be rerun once full Xcode is selected.
+Code review (without a compiler, 2026-11-25): 2 definite compile errors were found and fixed; test expectations were recalculated by hand, all consistent.
+Open risk: changing size/position (restore) via AX at the start of a drag may bounce back in some apps — needs manual testing.
 
-## Geçici mantık kontrolü (2026-11-26)
-XCTest olmadığı için alt kenar üçte bir senaryoları geçici bir `swiftc` programıyla çalıştırıldı: 11/11 geçti.
+## Temporary logic check (2026-11-26)
+Without XCTest, the bottom edge thirds scenarios were run with a temporary `swiftc` program: 11/11 passed.
 
-## Manuel UX testleri
-Durum: **kısmen** (2026-11-26, macOS 27.2.1): sol/sağ yarı ve alt yarı (eski davranış) yerleşimi logda doğrulandı; alt kenar üçte bir bölgeleri logda algılandı, proje sahibi davranışı onayladı. Aşağıdaki senaryolar henüz tek tek yapılmadı.
+## Manual UX tests
+Status: **partial** (2026-11-26, macOS 27.2.1): left/right half and bottom half (old behavior) snapping was verified in the log; bottom edge third zones were detected in the log and the project owner approved the behavior. The scenarios below have not yet been done one by one.
 
-| Senaryo | Sonuç |
+| Scenario | Result |
 |---|---|
-| Kenara yavaş yaklaşma (Finder, tarayıcı) | – |
-| Kenara hızlı yaklaşma | – |
-| Kenara değmeden bırakma | – |
-| Önizlemeden vazgeçme (geri çekme / Esc) | – |
-| Köşeler arası hızlı geçiş | – |
-| Art arda farklı yerleşim → restore orijinal boyut | – |
-| Yerleşik pencereyi sürükleme → eski boyut, imleç yerinde | – |
-| Metin seçme / sekme sürükleme / scrollbar yanlış tetiklemiyor | – |
-| Kenardan yeniden boyutlandırma yanlış tetiklemiyor | – |
-| İki monitör ortak sınırı: geçiş vs. yerleşim | – |
-| Min. boyutlu pencere (ör. Sistem Ayarları) | – |
-| Tarayıcı ve çok süreçli uygulamalar | – |
-| macOS kenar döşemesi açıkken çakışma uyarısı | – |
+| Slow approach to an edge (Finder, browser) | – |
+| Fast approach to an edge | – |
+| Dropping without touching the edge | – |
+| Abandoning the preview (pull back / Esc) | – |
+| Fast movement between corners | – |
+| Successive different snaps → restore original size | – |
+| Dragging a snapped window → old size, cursor stays in place | – |
+| Text selection / tab dragging / scrollbar does not false-trigger | – |
+| Resizing from an edge does not false-trigger | – |
+| Shared border between two monitors: crossing vs. snapping | – |
+| Window with a minimum size (e.g. System Settings) | – |
+| Browsers and multi-process apps | – |
+| Conflict warning while macOS edge tiling is on | – |
 
-## 0.7.0 test turu (4 bölüm, kod okuma + birim testi; canlı elle test yapılmadı)
+## 0.7.0 test round (4 parts, code reading + unit tests; no live manual testing)
 
-# Rapor 1 — Bölüm 1 (sürükle-yerleştir çekirdeği)
+# Report 1 — Part 1 (drag-and-snap core)
 
-## Düzeltilenler
-1. **WindowSwitchLogic.ordered: MRU listesinde tekrarlı id çökmesi** → önem: orta (Dictionary(uniqueKeysWithValues:) tekrarda trap eder) → düzeltme: `uniquingKeysWith` (ilk/en yeni sıra kazanır) → doğrulama: test (testDuplicateMRUIdsDoNotCrashAndKeepFirstRank).
-2. **ordered karşılaştırıcısı tekrarlı id'de katı sıralama değil** (a==b ve front ise true dönüyordu) → önem: düşük → düzeltme: aynı id için offset sırası → doğrulama: test (testDuplicateEntriesAreStable).
+## Fixed
+1. **WindowSwitchLogic.ordered: crash on a duplicate id in the MRU list** → severity: medium (Dictionary(uniqueKeysWithValues:) traps on duplicates) → fix: `uniquingKeysWith` (first/newest rank wins) → verification: test (testDuplicateMRUIdsDoNotCrashAndKeepFirstRank).
+2. **The ordered comparator was not a strict ordering with duplicate ids** (returned true when a==b and front) → severity: low → fix: offset order for the same id → verification: test (testDuplicateEntriesAreStable).
 
-## İncelendi, hata bulunmadı (kod okuma; canlı doğrulanmadı)
-- EdgeDetector (köşe/üçte bir/histerezis/paylaşımlı kenar, negatif koordinat), Geometry.flip/display(at:), ensureVisible, Restore (tutamaç oranı, sığdırma), RestoreStore, LayoutEngine, Neighbors.linkedFrame/adjacent, SnapBar.hit/frame/activationRect, DragStateMachine.
-- DragController: mouseUp kaçması (watchdog 2 tik + sonraki mouseDown endGesture), Esc iptali, geç başlama (lateStart), paylaşımlı kenar bekleme, Düzen paneli hücre bırakma, ertelenmiş geri yükleme kaydı iadesi: tutarlı.
-- Windows/Preview/SnapBarController: sorun yok.
+## Reviewed, no bug found (code reading; not verified live)
+- EdgeDetector (corner/third/hysteresis/shared edge, negative coordinates), Geometry.flip/display(at:), ensureVisible, Restore (grab ratio, fitting), RestoreStore, LayoutEngine, Neighbors.linkedFrame/adjacent, SnapBar.hit/frame/activationRect, DragStateMachine.
+- DragController: missed mouseUp (watchdog 2 ticks + endGesture on the next mouseDown), Esc cancel, late start (lateStart), shared edge dwell, layout panel cell drop, returning the deferred restore record: consistent.
+- Windows/Preview/SnapBarController: no problems.
 
-## Notlar (değişiklik yapılmadı)
-- Neighbors.fillRemaining: doc "öndeki pencere karar verir" diyor ama kod, probe'u kapsayan ama uygun olmayan ön pencereyi atlayıp arkadaki uygun pencereyi seçiyor. Mevcut test (testFillRemainingPicksQualifyingWindow) bunu bilerek istiyor; davranış tasarım kararı, dokunulmadı. Tam ekran pencere arkadaki %30 pencereyi örtüyorsa yanlış "kalan alan" doldurabilir (düşük).
-- Başka dosyada gereken düzeltme yok.
+## Notes (no changes made)
+- Neighbors.fillRemaining: the doc says "the front window decides", but the code skips a front window that covers the probe but does not qualify and picks a qualifying window behind it. The existing test (testFillRemainingPicksQualifyingWindow) deliberately expects this; the behavior is a design decision and was not touched. If a full-screen window covers a 30% window behind it, the "remaining area" may be filled incorrectly (low).
+- No fix needed in other files.
 
-Test: 45/45 geçti, release arm64 derleme tamam.
+Tests: 45/45 passed, release arm64 build OK.
 
-# Rapor 2 — Pencere değiştirici (Bölüm 2)
+# Report 2 — Window switcher (Part 2)
 
-1. Bulgu: Hızlı aç/kapa döngülerinde her `open()` seri kuyruğa bir `collect()` ekliyor; yavaş uygulamada (AX 0,15 sn zaman aşımı, 0,4 sn bütçe) bayat taramalar birikip güncel açılışı geciktirir. `collect` içindeki `Task.isCancelled` DispatchQueue'da hep false (ölü kod).
-   Önem: orta. Düzeltme: `generation` kilitli bir yansımayla (`isCurrentGeneration`) arka kuyruktan okunuyor; bayat açılışta tarama hiç başlamıyor. Doğrulama: derleme geçti; manuel test yok.
-2. Bulgu: Kullanıcı yüklenme bitmeden Cmd+Space ile aramaya girince, tarama sonucu seçimi ve `navigationSteps`'i sıfırlıyordu. Önem: düşük. Düzeltme: aramadaysa seçim `clampedSelection` ile korunuyor. Doğrulama: derleme.
-3. Bulgu: `Dictionary(uniqueKeysWithValues:)` (open, renderDebug) yinelenen kimlikte çöker. Önem: düşük (olası değil). Düzeltme: `uniquingKeysWith`. Doğrulama: derleme.
-4. Bulgu: `activate()` yanıtsız uygulamada (rol okuma `.cannotComplete`) 5+ AX yazısını ardışık zaman aşımıyla deniyor (~1 sn), seri activation kuyruğunu tıkıyor (MRU kaydı da gecikir). Önem: orta. Düzeltme: `.cannotComplete/.notImplemented` ise yalnızca `NSRunningApplication.activate()`. Doğrulama: derleme.
+1. Finding: in rapid open/close cycles each `open()` adds a `collect()` to the serial queue; with a slow app (AX 0.15 s timeout, 0.4 s budget) stale scans pile up and delay the current open. `Task.isCancelled` inside `collect` is always false on a DispatchQueue (dead code).
+   Severity: medium. Fix: `generation` is read from the background queue through a locked mirror (`isCurrentGeneration`); a stale open never starts its scan. Verification: build passed; no manual test.
+2. Finding: if the user entered search with Cmd+Space before loading finished, the scan result reset the selection and `navigationSteps`. Severity: low. Fix: while searching, the selection is preserved with `clampedSelection`. Verification: build.
+3. Finding: `Dictionary(uniqueKeysWithValues:)` (open, renderDebug) crashes on a duplicate identity. Severity: low (unlikely). Fix: `uniquingKeysWith`. Verification: build.
+4. Finding: `activate()` on an unresponsive app (role read `.cannotComplete`) attempts 5+ AX writes with consecutive timeouts (~1 s), blocking the serial activation queue (the MRU record is delayed too). Severity: medium. Fix: on `.cannotComplete/.notImplemented`, only `NSRunningApplication.activate()`. Verification: build.
 
-İncelenip sorun görülmeyenler: tap timeout/yeniden etkinleştirme (`tapDisabled*` → enable + cancel + health), modifier bırakma (tap flagsChanged + global/local monitor + 50 ms zamanlayıcı), pendingCommit 2,5 sn zaman aşımı, kapanan uygulamada activate (nil kontrolleri), küçük resim önbelleği (refresh'te ids ile süzülüyor, 640/1280 px sınırı), SpacesInfo kilidi.
+Reviewed with no problems: tap timeout/re-enable (`tapDisabled*` → enable + cancel + health), modifier release (tap flagsChanged + global/local monitor + 50 ms timer), pendingCommit 2.5 s timeout, activate on a closed app (nil checks), thumbnail cache (filtered by ids on refresh, 640/1280 px limit), SpacesInfo lock.
 
-Notlar: TEST_PLAN'daki "Q ve W kısayolları" bu dosyalarda yok (özellik, eklenmedi). WindowSwitchLogic.swift için değişiklik gerekmedi. Public imzalar değişmedi. Görsel/etkileşim testi yapılmadı (uygulama başlatılmadı).
+Notes: the "Q and W shortcuts" in TEST_PLAN are not in these files (a feature, not added). No change needed for WindowSwitchLogic.swift. Public signatures unchanged. No visual/interaction testing (app not launched).
 
-# Bölüm 3 — Yerleştirme yardımı (PlacementAssistController.swift)
+# Part 3 — Snap assist (PlacementAssistController.swift)
 
-Bulgu → önem → düzeltme → doğrulama
+Finding → severity → fix → verification
 
-1. Izgara küçük kartlar / boş alan (yarım bölge 756x945'te 4 sütun) → orta (görsel) → sütun sayısı, kaydırmasız sığan en büyük kartı (maks 320 genişlik, 16:10 sahne) verecek şekilde seçiliyor; sığmazsa eski yoğunluk + kaydırma; kartlar yatayda da ortalanıyor → render: 4 pencere 2x2 büyük kartlar (sa3.png).
-2. "Dolu hücre" tespiti yalnızca seçilebilir adaylara bakıyordu; hariç tutulan uygulama/kendi pencere bir hücreyi dolduruyorsa hücre boş sanılıp panel üstüne açılıyordu → orta → doluluk tüm pencerelerden (yerleştirilen hariç) hesaplanıyor → derleme.
-3. Ekran düzeni (didChangeScreenParameters) ve Space değişimi panelleri eski konumda/Space'te bırakıyordu → orta → iki bildirim gözlemcisi eklendi, dismiss()'te kaldırılıyor.
-4. Shift+Tab ters yöne gitmiyordu; Cmd/Ctrl/Opt+tuşlar yutuluyordu; işlenmeyen tuş sistem bip'i veriyordu → düşük → panel.key (keyCode, modifiers) aldı; Cmd/Ctrl/Opt geçiyor, Shift+Tab geri, keyDown no-op.
-5. Kartlara ilk tıklama (acceptsFirstMouse) garanti değildi → düşük → true.
-6. Panel tam ekran Space'inde görünmeyebilir → düşük → collectionBehavior [.fullScreenAuxiliary].
-İncelenip sorun görülmeyenler: AX↔AppKit çevirisi (Geometry.flip, primaryHeight = screens[0], çoklu ekranda doğru); monitör/timer/preview temizliği ve yeniden girişli dismiss (ended nil'lenip completion tek sefer); pick sonrası hücre/panel indeks tutarlılığı; yeni sürükleme = global mouseDown ile kapanır; panel seviyesi .floating, hücreler visibleFrame içinde olduğundan menü çubuğuyla çakışmaz.
-Açık/not: DragController değişikliği gerekmedi. Kapanma yolları ve klavye canlı denenmedi (kural: tuş/tık gönderilmez); yalnızca derleme + render doğrulandı.
+1. Small cards in the grid / empty space (4 columns in a 756x945 half zone) → medium (visual) → the column count is chosen to give the largest card that fits without scrolling (max 320 width, 16:10 stage); if it does not fit, the old density + scrolling; cards are also centered horizontally → render: 4 windows as 2x2 large cards (sa3.png).
+2. "Occupied cell" detection only looked at selectable candidates; if an excluded app/own window filled a cell, the cell was thought empty and a panel opened on top of it → medium → occupancy is computed from all windows (except the placed one) → build.
+3. Screen layout (didChangeScreenParameters) and Space changes left panels at the old position/Space → medium → added two notification observers, removed in dismiss().
+4. Shift+Tab did not go backwards; Cmd/Ctrl/Opt+keys were swallowed; unhandled keys made a system beep → low → panel.key takes (keyCode, modifiers); Cmd/Ctrl/Opt pass through, Shift+Tab goes back, keyDown no-op.
+5. The first click on cards (acceptsFirstMouse) was not guaranteed → low → true.
+6. The panel might not appear in a full-screen Space → low → collectionBehavior [.fullScreenAuxiliary].
+Reviewed with no problems: AX↔AppKit conversion (Geometry.flip, primaryHeight = screens[0], correct on multiple displays); monitor/timer/preview cleanup and reentrant dismiss (ended is nil-ed so completion runs once); cell/panel index consistency after pick; a new drag closes it via global mouseDown; panel level .floating, cells are within visibleFrame so no clash with the menu bar.
+Open/note: no DragController change needed. Dismiss paths and keyboard were not tried live (rule: no keys/clicks are sent); only build + render were verified.
 
-# Rapor 4 — Uygulama kabuğu
+# Report 4 — App shell
 
-1. Menü çubuğu simgesi Ayarlar'dan "Etkin" kapatılınca soluk kalmıyordu (refresh yalnızca menüden/izin değişince çağrılıyordu).
-   Önem: düşük-orta. Düzeltme: MenuBarController, UserDefaults "enabled" anahtarını KVO ile izleyip refresh() çağırıyor (deinit'te kaldırılıyor; sürükleme sırasında AX çağrısı yok, yalnızca anahtar değişince).
-   Doğrulama: kod okuma; derleme WindowSwitcher.swift:808'deki geçici hata yüzünden tamamlanamadı (benim dosyalarımda hata yok).
-2. Intro WKWebView yüklenemez/içerik süreci çökerse "Başla" 22 sn sonra çıkıyordu (siyah ekran).
-   Önem: orta-düşük. Düzeltme: Coordinator'a didFail / didFailProvisionalNavigation / webViewWebContentProcessDidTerminate eklendi → finished().
-3. build_app.sh: `security ... | grep -q` + pipefail imza kimliği tespitini yanlış negatif yapabilir (SIGPIPE) → sessiz ad-hoc imza (izin her derlemede sıfırlanır). Düzeltme: çıktı değişkene alınıp here-string ile grep. `bash -n` OK.
-## İncelenip sorun bulunmayanlar
-- WKUserContentController retain döngüsü: dismantleNSView removeScriptMessageHandler yapıyor; pencere kapanınca contentViewController=nil → dismantle çalışır. OK.
-- Adım dizinleme (clamped), Geç/Başla, pencere kapanınca onboardingDone=true (tasarım). Kapatıp erken çıkılırsa izin istemi sonraki açılışta.
-- Legacy göç: Settings lazy, göç önce çalışır; onboardingDone ve NS*/Apple* atlanır; bayrakla tek sefer. OK. (Eski domain boşsa bayrak yazılmaz, her açılışta ucuz kontrol — zararsız.)
-- snapAssistEnabled varsayılan true, Ayarlar VM yazma/okuma tutarlı. Info.plist 0.7.0 / About ve menü sürümü bundle'dan. build_app.sh Logo.png, intro.html, icns kopyalıyor.
-- İzin akışı: AX iptali dağıtık bildirimle yakalanır, drag.stop + waitForTrust; zamanlayıcılar invalidate ediliyor.
-## Not (başka dosya)
-- WindowSwitcher.swift:808 geçici derleme hatası (eşzamanlı düzenleme).
+1. The menu bar icon did not stay dimmed when "Enabled" was turned off in Settings (refresh was only called from the menu or on permission changes).
+   Severity: low-medium. Fix: MenuBarController observes the UserDefaults "enabled" key via KVO and calls refresh() (removed in deinit; no AX calls during a drag, only when the key changes).
+   Verification: code reading; the build could not finish due to a temporary error at WindowSwitcher.swift:808 (no errors in my files).
+2. If the intro WKWebView failed to load or its content process crashed, "Start" appeared only after 22 s (black screen).
+   Severity: medium-low. Fix: added didFail / didFailProvisionalNavigation / webViewWebContentProcessDidTerminate to Coordinator → finished().
+3. build_app.sh: `security ... | grep -q` + pipefail can give a false negative when detecting the signing identity (SIGPIPE) → silent ad-hoc signing (permission reset on every build). Fix: capture output in a variable and grep it with a here-string. `bash -n` OK.
+## Reviewed with no problems found
+- WKUserContentController retain cycle: dismantleNSView calls removeScriptMessageHandler; on window close contentViewController=nil → dismantle runs. OK.
+- Step indexing (clamped), Skip/Start, onboardingDone=true on window close (by design). If closed and quit early, the permission prompt comes at the next launch.
+- Legacy migration: Settings is lazy, migration runs first; onboardingDone and NS*/Apple* are skipped; once, guarded by a flag. OK. (If the old domain is empty the flag is not written, a cheap check on every launch — harmless.)
+- snapAssistEnabled defaults to true, Settings VM write/read consistent. Info.plist 0.7.0 / About and menu version from the bundle. build_app.sh copies Logo.png, intro.html, icns.
+- Permission flow: AX revocation is caught by the distributed notification, drag.stop + waitForTrust; timers are invalidated.
+## Note (another file)
+- Temporary build error at WindowSwitcher.swift:808 (concurrent edit).

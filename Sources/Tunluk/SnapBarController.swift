@@ -2,7 +2,7 @@ import AppKit
 import QuartzCore
 import TunlukCore
 
-/// Draws the Düzen paneli: one tile per layout, cells highlighted on hover.
+/// Draws the layout panel: one tile per layout, cells highlighted on hover.
 /// Purely visual — hit testing is done by DragController from the cursor
 /// position, because during a drag the mouse belongs to the dragged window.
 final class SnapBarView: NSView {

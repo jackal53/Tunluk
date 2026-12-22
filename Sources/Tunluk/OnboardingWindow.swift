@@ -15,7 +15,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
     static let stepKey = "onboardingStep"
     static let finishedNotification = Notification.Name("tunlukOnboardingFinished")
     var isNeeded: Bool { !UserDefaults.standard.bool(forKey: Self.doneKey) }
-    /// Only explicit user actions finish the setup (Bitir, Vazgeç, Esc, close button) — never a quit.
+    /// Only explicit user actions finish the setup (Finish, Cancel, Esc, close button) — never a quit.
     private func markDone() {
         guard isNeeded else { return }
         UserDefaults.standard.set(true, forKey: Self.doneKey)

@@ -27,7 +27,7 @@ if let path = devEnvironment["tunluk_render_assist"] {
     appDelegate = nil
     Task { @MainActor in
         do { try PlacementAssistController.render(to: path) }
-        catch { fputs("Yerleştirme yardımı PNG: \(error)\n", stderr); exit(1) }
+        catch { fputs("Snap assist PNG: \(error)\n", stderr); exit(1) }
         exit(0)
     }
 } else if let permissionRenderPath {

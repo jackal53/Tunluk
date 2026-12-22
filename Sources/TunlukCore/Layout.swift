@@ -72,7 +72,7 @@ public enum LayoutEngine {
         return frame(unit: u, in: visible, gap: gap)
     }
 
-    /// Frame for any unit rect (used by Düzen paneli layouts), same gap rules.
+    /// Frame for any unit rect (used by layout panel layouts), same gap rules.
     public static func frame(unit u: CGRect, in visible: CGRect, gap: CGFloat = 0) -> CGRect {
         let outer = visible.insetBy(dx: gap, dy: gap)
         let half = gap / 2

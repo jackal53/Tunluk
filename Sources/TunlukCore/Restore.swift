@@ -44,7 +44,7 @@ public struct SnapRecord: Equatable, Sendable, Codable {
 
 public enum SnapHeuristics {
     /// True if `frame` matches the visible frame, any predefined zone or any
-    /// Düzen paneli cell (for any of the given gaps) within `tolerance` points.
+    /// Layout panel cell (for any of the given gaps) within `tolerance` points.
     /// Used to recognise windows snapped/maximised by something other than
     /// this run of Tunluk.
     public static func looksSnapped(_ frame: CGRect, visible: CGRect, gaps: [CGFloat],

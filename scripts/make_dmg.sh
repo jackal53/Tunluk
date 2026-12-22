@@ -7,13 +7,13 @@ APP="build/Tunluk.app"
 bash scripts/build_app.sh
 
 VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)
-[[ "$VERSION" =~ ^[0-9A-Za-z._-]+$ ]] || { echo "Geçersiz sürüm: $VERSION" >&2; exit 1; }
+[[ "$VERSION" =~ ^[0-9A-Za-z._-]+$ ]] || { echo "Invalid version: $VERSION" >&2; exit 1; }
 VOLUME="Tunluk"
 OUTPUT="build/Tunluk-$VERSION.dmg"
 
 detach() { hdiutil detach "$1" -quiet 2>/dev/null || { sleep 2; hdiutil detach "$1" -force -quiet; }; }
 if [[ -d "/Volumes/$VOLUME" ]]; then
-  echo "Aynı adlı birim bağlı. İşlem durduruldu." >&2
+  echo "A volume with the same name is mounted. Aborted." >&2
   exit 2
 fi
 
@@ -21,7 +21,7 @@ TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp/}tunluk-dmg.XXXXXX")
 MOUNTED=0
 cleanup() {
   if (( MOUNTED )); then
-    detach "$MOUNT" || { echo "Uyarı: $MOUNT ayrılamadı, geçici klasör bırakıldı." >&2; return; }
+    detach "$MOUNT" || { echo "Warning: could not detach $MOUNT; temporary folder left in place." >&2; return; }
   fi
   rm -rf "$TMP_DIR"
 }
@@ -90,7 +90,7 @@ on run argv
 end run
 APPLESCRIPT
 then
-  echo "Uyarı: Finder düzeni ayarlanamadı; DMG varsayılan görünümle oluşturulacak." >&2
+  echo "Warning: could not set the Finder layout; the DMG will be created with the default view." >&2
 fi
 
 sync

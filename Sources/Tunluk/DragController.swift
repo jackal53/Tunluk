@@ -88,7 +88,7 @@ final class DragController {
     private var watchdog: Timer?
     private var watchdogMisses = 0
 
-    // Düzen paneli (layout panel at the top centre)
+    // Layout panel (at the top centre)
     private let snapBar = SnapBarController()
     private var barDisplay: DisplayInfo?
     private var assist: PlacementAssistController?
@@ -296,7 +296,7 @@ final class DragController {
         resizing = false
     }
 
-    /// Shows/hides the Düzen paneli; returns true while one of its cells is the target.
+    /// Shows/hides the layout panel; returns true while one of its cells is the target.
     private func updateSnapBar(at p: CGPoint) -> Bool {
         guard settings.snapBarEnabled, let d = Geometry.display(at: p, in: displays) else {
             hideSnapBar()
@@ -608,7 +608,7 @@ final class DragController {
         if resizing { syncLinkedResize(time: lastBoundsQuery, force: true) }
         endLinkedResize()
         // The last drag event may be coalesced away; judge the release position.
-        // A late-detected drag never showed the Düzen paneli, so don't drop onto it.
+        // A late-detected drag never showed the layout panel, so don't drop onto it.
         if machine.isTracking { lastPoint = p; update(at: p, useBar: !lateStart); cancelDwell() }
         let det = current
         let barTarget = barUnit, barDisp = barDisplay, barLayoutAtDrop = barLayout
@@ -618,7 +618,7 @@ final class DragController {
         snapBar.hide(immediately: true)
         if zone != nil { dropRecord = nil }   // a snap commit writes its own record
         if let zone, barTarget != nil, let barDisp {
-            // Düzen paneli cell: never fall back to a zone frame (fill-remaining would widen it).
+            // Layout panel cell: never fall back to a zone frame (fill-remaining would widen it).
             let frame = lockedTarget ?? LayoutEngine.frame(unit: barTarget!, in: barDisp.visibleFrame, gap: CGFloat(settings.gap))
             commit(zone: zone, display: barDisp, target: frame,
                    bar: barLayoutAtDrop.map { (unit: barTarget!, layout: $0) })

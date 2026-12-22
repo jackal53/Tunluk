@@ -1,45 +1,45 @@
-# Mimari (PoC 0.1)
+# Architecture (PoC 0.1)
 
 ```
-TunlukCore (saf Swift, test edilebilir)          Tunluk (AppKit + Accessibility)
-├─ Geometry      koordinat çevirme, ekran,     ├─ AppDelegate      yaşam döngüsü, izin takibi
-│                ensureVisible                 ├─ DragController   InputEngine + DragDetection +
-├─ Layout        SnapZone, LayoutEngine        │                   SnapEngine koordinatörü
-├─ EdgeDetector  kenar/köşe/hysteresis/        ├─ Windows          WindowServer (CGWindowList),
-│                ortak sınır, VelocityTracker  │                   AXWindow (AccessibilityManager)
+TunlukCore (pure Swift, testable)                Tunluk (AppKit + Accessibility)
+├─ Geometry      coordinate conversion, screen,├─ AppDelegate      lifecycle, permission tracking
+│                ensureVisible                 ├─ DragController   coordinator of InputEngine +
+├─ Layout        SnapZone, LayoutEngine        │                   DragDetection + SnapEngine
+├─ EdgeDetector  edge/corner/hysteresis/       ├─ Windows          WindowServer (CGWindowList),
+│                shared border, VelocityTracker│                   AXWindow (AccessibilityManager)
 ├─ Restore       RestorePlacement, RestoreStore├─ PreviewController PreviewRenderer
 └─ DragStateMachine                            ├─ MenuBarController
                                                └─ System           Permissions, Settings,
                                                                    DisplayManager, LoginItem, NativeTiling
 ```
-Spec'teki 21 modül 2 hedefte birleştirildi: PoC için ayrı modüller gereksiz soyutlama olurdu. Faz 2'de ihtiyaç doğdukça ayrılır.
+The 21 modules in the spec were merged into 2 targets: separate modules would have been unnecessary abstraction for a PoC. They will be split in Phase 2 as needed.
 
-## Tek koordinat sistemi
-Her şey **global sol-üst** (Quartz/AX/CGWindowList ile aynı). Cocoa'nın sol-alt koordinatı yalnızca iki noktada çevrilir: `DisplayManager.displays()` ve `PreviewController.show()` (`Geometry.flip`).
+## Single coordinate system
+Everything is **global top-left** (same as Quartz/AX/CGWindowList). Cocoa's bottom-left coordinates are converted in only two places: `DisplayManager.displays()` and `PreviewController.show()` (`Geometry.flip`).
 
 ## State machine
 `idle → potentialDrag → dragging ⇄ previewActive(zone) → (mouseUp) commit → idle`; `Esc → cancelled`.
-`Restoring` ve `SnapCommitted` anlık eylemler (geçişlerde yapılır), saklanan durum değil.
+`Restoring` and `SnapCommitted` are instantaneous actions (performed during transitions), not stored states.
 
-## Sürükleme algılama (yanlış tetiklemeye karşı)
-1. mouse-down: event'teki pencere numarası → CGWindowList'te layer 0 (normal pencere) mi, bizim mi değil mi.
-2. potentialDrag: en fazla 16 ms'de bir yalnızca o pencerenin bounds'u okunur.
-   - boyut değişti → kenardan yeniden boyutlandırma → bırak
-   - konum değişti, boyut aynı → **gerçek pencere taşıma**
-   - imleç 40 pt gitti ama pencere kımıldamadı → metin seçimi / slider / sekme → bırak
-3. dragging: sadece matematik (EdgeDetector). AX yok, sorgu yok.
+## Drag detection (guarding against false triggers)
+1. mouse-down: window number in the event → is it layer 0 (a normal window) in CGWindowList, and is it ours or not.
+2. potentialDrag: only that window's bounds are read, at most once every 16 ms.
+   - size changed → resizing from an edge → drop
+   - position changed, size unchanged → **real window move**
+   - cursor moved 40 pt but the window did not → text selection / slider / tab → drop
+3. dragging: math only (EdgeDetector). No AX, no queries.
 
-## Maliyet modeli
-| An | İş |
+## Cost model
+| Moment | Work |
 |---|---|
-| Boşta | 0 timer, 0 polling (izin yoksa 1,5 sn'lik izin bekleme timer'ı) |
-| Her tıklama | 1 tekil CGWindowList sorgusu |
-| Taşıma başlangıcı | 1 AX pencere bulma (+ restore varsa 2 AX set) |
-| Sürükleme | saf hesap + önizleme animasyonu |
-| Bırakma | 3 AX set + 1 okuma + 120 ms sonra 1 doğrulama |
+| Idle | 0 timers, 0 polling (without permission, a 1.5 s permission-wait timer) |
+| Every click | 1 single CGWindowList query |
+| Move start | 1 AX window lookup (+ 2 AX sets if restoring) |
+| Dragging | pure computation + preview animation |
+| Drop | 3 AX sets + 1 read + 1 verification 120 ms later |
 
-## Algılama modeli
-- Dış kenar: giriş 30 pt, çıkış 45 pt (hysteresis).
-- Köşe: kenar boyunca köşeye 80 pt (aktifken 110 pt).
-- Ortak monitör sınırı: 4 pt + 0,28 sn bekleme (dwell) → niyet anlaşılmadan diğer ekrana geçişi bozmaz.
-- Adaptif (deneysel, kapalı): hızlı yaklaşma 45 pt, yavaş/hassas 15 pt, kenardan hızla uzaklaşırken tetikleme yok.
+## Detection model
+- Outer edge: enter 30 pt, exit 45 pt (hysteresis).
+- Corner: within 80 pt of the corner along the edge (110 pt while active).
+- Shared monitor border: 4 pt + 0.28 s dwell → does not disrupt moving to the other display before intent is clear.
+- Adaptive (experimental, off): fast approach 45 pt, slow/precise 15 pt, no trigger when moving quickly away from the edge.
