@@ -651,8 +651,8 @@ YAMLR = [
     R('workflow-secret', 'HIGH', 'raw', r'\bsecrets\b|\bGITHUB_TOKEN\b|\bgithub\s*\.\s*token\b', 'workflow reads secrets or the token', None, I),
     R('workflow-permission', 'HIGH', 'raw', _YK + r'[\w-]+["\']?[ \t]*:[ \t]*["\']?write(?:-all)?\b|\bpermissions\s*:\s*["\']?write-all', 'workflow requests write access', None, I),
     R('workflow-container', 'HIGH', 'raw', _YK + r'(?:container|services|image)["\']?[ \t]*:', 'workflow pulls a container image', None, I),
-    R('workflow-runner', 'HIGH', 'raw', _YK + r'runs-on["\']?[ \t]*:(?![ \t]*["\']?(?:macos-26|macos-latest)["\']?[ \t]*$)[^\n]*',
-      'runs-on is not a GitHub-hosted macos-26 or macos-latest runner', None, M | I),
+    R('workflow-runner', 'HIGH', 'raw', _YK + r'runs-on["\']?[ \t]*:(?![ \t]*["\']?(?:macos-26|macos-15|macos-latest)["\']?[ \t]*$)[^\n]*',
+      'runs-on is not a GitHub-hosted macos-26, macos-15 or macos-latest runner', None, M | I),
     R('workflow-shell', 'HIGH', 'raw', _YK + r'shell["\']?[ \t]*:', 'custom shell for a run step', None, I),
     R('workflow-fetch', 'HIGH', 'all', r'\bswift[ \t]+package\b|\bxcodebuild\b[^\n]*-resolvePackageDependencies', 'resolves or manages package dependencies (network)'),
 ]

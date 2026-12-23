@@ -217,6 +217,7 @@ class ScanTests(unittest.TestCase):
             self.clean(wf, W.replace('on:\n  push:', 'on: [push, pull_request]') % ok)
             self.clean(wf, W.replace('on:\n  push:', 'on:\n  - push\n  - pull_request') % ok)
         self.clean(wf, W.replace('macos-26', 'macos-latest') % ok)
+        self.clean(wf, W.replace('macos-26', 'macos-15') % ok)
         self.clean(wf, tail('      - uses: ./.github/actions/x\n      - uses: "actions/cache/save@%s"\n' % ok))
         self.clean(wf, W.replace('  push:', '  push:\n    branches: [main]\n  pull_request:') % ok)
 
