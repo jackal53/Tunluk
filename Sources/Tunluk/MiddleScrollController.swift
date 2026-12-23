@@ -167,7 +167,7 @@ final class MiddleScrollController {
         if MiddleScrollPolicy.isHardDenied(bundleID: id, category: category(of: app), coversDisplay: coversDisplay(frame, at: point), isBrowser: browser) {
             return false
         }
-        return axAllows(at: point, pid: app.processIdentifier)
+        return axAllows(at: point, pid: app.processIdentifier, pdfViewer: id == "com.apple.Safari")
     }
 
     private var browserCache: [String: Bool] = [:]
@@ -189,7 +189,7 @@ final class MiddleScrollController {
     }
 
     /// Negative-only check: any error, timeout or missing tree allows. Runs at middle-down, capped at about 50 ms.
-    private func axAllows(at point: CGPoint, pid: pid_t) -> Bool {
+    private func axAllows(at point: CGPoint, pid: pid_t, pdfViewer: Bool) -> Bool {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.05)
         var hit: AXUIElement?
@@ -209,7 +209,7 @@ final class MiddleScrollController {
             element = parent as! AXUIElement
             AXUIElementSetMessagingTimeout(element, 0.05)
         }
-        return MiddleScrollPolicy.axVerdict(chain: chain, complete: complete) == .allow
+        return MiddleScrollPolicy.axVerdict(chain: chain, complete: complete, pdfViewer: pdfViewer) == .allow
     }
 
     private func axString(_ element: AXUIElement, _ attribute: String) -> String? {

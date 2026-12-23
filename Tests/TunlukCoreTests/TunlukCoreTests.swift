@@ -697,6 +697,11 @@ final class MiddleScrollPolicyTests: XCTestCase {
     func testAXVerdict() {
         typealias N = P.AXNode
         XCTAssertEqual(P.axVerdict(chain: [], complete: false), .allow)
+        // Safari's PDF view: pages deny, the same chain elsewhere and web pages still allow.
+        let pdf = [N(role: "AXStaticText"), N(role: "AXPage"), N(role: "AXGroup"), N(role: "AXScrollArea"), N(role: "AXGroup"), N(role: "AXWindow")]
+        XCTAssertEqual(P.axVerdict(chain: pdf, complete: true, pdfViewer: true), .deny)
+        XCTAssertEqual(P.axVerdict(chain: pdf, complete: true), .allow)
+        XCTAssertEqual(P.axVerdict(chain: [N(role: "AXStaticText"), N(role: "AXWebArea"), N(role: "AXScrollArea"), N(role: "AXWindow")], complete: true, pdfViewer: true), .allow)
         XCTAssertEqual(P.axVerdict(chain: [N(role: "AXButton"), N(role: "AXWebArea"), N(role: "AXWindow")], complete: true), .allow)
         XCTAssertEqual(P.axVerdict(chain: [N(role: "AXStaticText"), N(role: "AXScrollArea"), N(role: "AXWindow")], complete: true), .allow)
         XCTAssertEqual(P.axVerdict(chain: [N(role: "AXButton"), N(role: "AXToolbar"), N(role: "AXWindow")], complete: true), .deny)

@@ -65,8 +65,11 @@ public enum MiddleScrollPolicy {
     /// `chain` runs from the element under the pointer up through its parents (at most 10).
     /// `complete` is true when the walk reached the top (an AXWindow/AXApplication), so a missing scroll area is meaningful.
     /// Only a clear non-scrollable hit denies; everything else allows.
-    public static func axVerdict(chain: [AXNode], complete: Bool) -> Verdict {
+    /// `pdfViewer`: the app's built-in PDF view (Safari) has its own scrolling and zoom, so
+    /// middle-button scrolling stays off over its pages (AXPage).
+    public static func axVerdict(chain: [AXNode], complete: Bool, pdfViewer: Bool = false) -> Verdict {
         guard let hit = chain.first else { return .allow }
+        if pdfViewer && chain.contains(where: { $0.role == "AXPage" }) { return .deny }
         if chain.contains(where: { scrollableRoles.contains($0.role) }) { return .allow }
         if controlRoles.contains(hit.role) || hit.subrole == "AXTabButton" { return .deny }
         if chain.contains(where: { chromeRoles.contains($0.role) }) { return .deny }

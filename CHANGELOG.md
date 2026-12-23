@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Middle-button scrolling stays off over PDFs open in Safari, which has its own scrolling and zoom.
+
 ## 0.7.11 — Cleaner snap assist
 
 - Snap assist no longer offers windows it can’t place: hidden helper windows that some apps keep off-screen (for example a second, empty “Claude” card) are left out.
