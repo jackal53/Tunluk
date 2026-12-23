@@ -10,9 +10,9 @@ permissions:
 
 jobs:
   build-test:
-    # macos-26 = macOS 26 arm64 (macos-latest points here); Xcode 26.6 is its default.
-    # Source: actions/runner-images README + images/macos/macos-26-arm64-Readme.md
-    runs-on: macos-26
+    # macos-15 arm64: macos-26 runners were often unavailable (job never started).
+    # Uses the newest Xcode 26 on the image, since the code needs the macOS 26 SDK.
+    runs-on: macos-15
     timeout-minutes: 30
     env:
       # Keep the checkout clean for the repository audit test.
@@ -23,12 +23,13 @@ jobs:
           persist-credentials: false
       - name: Select Xcode
         run: |
-          if [ ! -d /Applications/Xcode_26.6.app ]; then
-            echo "::error::Xcode_26.6.app is not installed on this runner image, installed versions follow"
+          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -z "$X" ]; then
+            echo "::error::No Xcode 26 on this runner image, installed versions follow"
             ls -d /Applications/Xcode*.app
             exit 1
           fi
-          sudo xcode-select -s /Applications/Xcode_26.6.app
+          sudo xcode-select -s "$X"
           xcodebuild -version
       - name: Build (release)
         run: swift build -c release
