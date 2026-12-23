@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Middle-button scrolling stays off over PDFs open in Safari, which has its own scrolling and zoom.
+- Middle-button scrolling stays off over PDFs open in Brave, whose PDF viewer has its own scrolling and zoom.
 
 ## 0.7.11 — Cleaner snap assist
 

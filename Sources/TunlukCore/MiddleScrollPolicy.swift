@@ -53,7 +53,11 @@ public enum MiddleScrollPolicy {
     public struct AXNode: Equatable {
         public var role: String
         public var subrole: String
-        public init(role: String, subrole: String = "") { self.role = role; self.subrole = subrole }
+        /// True for the browser's built-in PDF viewer page (see MiddleScrollController).
+        public var pdfViewer: Bool
+        public init(role: String, subrole: String = "", pdfViewer: Bool = false) {
+            self.role = role; self.subrole = subrole; self.pdfViewer = pdfViewer
+        }
     }
 
     static let scrollableRoles: Set<String> = ["AXScrollArea", "AXWebArea", "AXTextArea"]
@@ -65,11 +69,10 @@ public enum MiddleScrollPolicy {
     /// `chain` runs from the element under the pointer up through its parents (at most 10).
     /// `complete` is true when the walk reached the top (an AXWindow/AXApplication), so a missing scroll area is meaningful.
     /// Only a clear non-scrollable hit denies; everything else allows.
-    /// `pdfViewer`: the app's built-in PDF view (Safari) has its own scrolling and zoom, so
-    /// middle-button scrolling stays off over its pages (AXPage).
-    public static func axVerdict(chain: [AXNode], complete: Bool, pdfViewer: Bool = false) -> Verdict {
+    /// A built-in PDF viewer (Brave) has its own scrolling and zoom, so middle-button scrolling stays off over it.
+    public static func axVerdict(chain: [AXNode], complete: Bool) -> Verdict {
         guard let hit = chain.first else { return .allow }
-        if pdfViewer && chain.contains(where: { $0.role == "AXPage" }) { return .deny }
+        if chain.contains(where: { $0.pdfViewer }) { return .deny }
         if chain.contains(where: { scrollableRoles.contains($0.role) }) { return .allow }
         if controlRoles.contains(hit.role) || hit.subrole == "AXTabButton" { return .deny }
         if chain.contains(where: { chromeRoles.contains($0.role) }) { return .deny }

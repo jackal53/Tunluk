@@ -167,7 +167,7 @@ final class MiddleScrollController {
         if MiddleScrollPolicy.isHardDenied(bundleID: id, category: category(of: app), coversDisplay: coversDisplay(frame, at: point), isBrowser: browser) {
             return false
         }
-        return axAllows(at: point, pid: app.processIdentifier, pdfViewer: id == "com.apple.Safari")
+        return axAllows(at: point, pid: app.processIdentifier, checkPDF: id == "com.brave.Browser")
     }
 
     private var browserCache: [String: Bool] = [:]
@@ -189,9 +189,13 @@ final class MiddleScrollController {
     }
 
     /// Negative-only check: any error, timeout or missing tree allows. Runs at middle-down, capped at about 50 ms.
-    private func axAllows(at point: CGPoint, pid: pid_t, pdfViewer: Bool) -> Bool {
+    private func axAllows(at point: CGPoint, pid: pid_t, checkPDF: Bool) -> Bool {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.05)
+        // Chromium builds its web accessibility tree only on request; without it the PDF viewer can't be seen.
+        if checkPDF, manualAccessibilityPIDs.insert(pid).inserted {
+            AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        }
         var hit: AXUIElement?
         guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &hit) == .success, var element = hit else { return true }
         AXUIElementSetMessagingTimeout(element, 0.05)
@@ -201,7 +205,9 @@ final class MiddleScrollController {
         for _ in 0..<10 {
             guard ProcessInfo.processInfo.systemUptime < deadline,
                   let role = axString(element, kAXRoleAttribute) else { return true }
-            chain.append(.init(role: role, subrole: axString(element, kAXSubroleAttribute) ?? ""))
+            // Brave shows PDFs in Chromium's built-in viewer, a web area loaded from this extension.
+            let pdf = checkPDF && role == "AXWebArea" && (axURL(element)?.contains(Self.pdfViewerExtension) ?? false)
+            chain.append(.init(role: role, subrole: axString(element, kAXSubroleAttribute) ?? "", pdfViewer: pdf))
             if role == "AXWindow" || role == "AXApplication" { complete = true; break }
             var parent: CFTypeRef?
             guard AXUIElementCopyAttributeValue(element, kAXParentAttribute as CFString, &parent) == .success,
@@ -209,7 +215,16 @@ final class MiddleScrollController {
             element = parent as! AXUIElement
             AXUIElementSetMessagingTimeout(element, 0.05)
         }
-        return MiddleScrollPolicy.axVerdict(chain: chain, complete: complete, pdfViewer: pdfViewer) == .allow
+        return MiddleScrollPolicy.axVerdict(chain: chain, complete: complete) == .allow
+    }
+
+    private var manualAccessibilityPIDs = Set<pid_t>()
+    private static let pdfViewerExtension = "mhjfbmdgcfjbbpaeojofohoefgiehjai"
+
+    private func axURL(_ element: AXUIElement) -> String? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXURLAttribute as CFString, &value) == .success else { return nil }
+        return (value as? URL)?.absoluteString ?? (value as? String)
     }
 
     private func axString(_ element: AXUIElement, _ attribute: String) -> String? {
