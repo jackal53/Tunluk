@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.11 — Cleaner snap assist
+
+- Snap assist no longer offers windows it can’t place: hidden helper windows that some apps keep off-screen (for example a second, empty “Claude” card) are left out.
+
 ## 0.7.10 — Simplified Chinese and safer uninstall
 
 - Simplified Chinese language support: onboarding, Settings, menu bar and window switcher (Settings → General → Language). Chinese translation: AeroCrafter.
