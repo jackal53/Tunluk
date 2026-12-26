@@ -261,7 +261,7 @@ private struct PermissionPanelView: View {
     private var instructions: String {
         if kind == .screenRecording {
             if PermissionCopy.modern || granted { return PermissionCopy.screenHelp }
-            return L("Drop it in the Screen Recording list, then turn it on.", "Ekran Kaydı listesine bırak, sonra anahtarı aç.")
+            return L("Drop it in the Screen Recording list (or press + and pick Tunluk in Applications), then turn it on.", "Ekran Kaydı listesine bırak (ya da + ile Uygulamalar’dan Tunluk’u seç), sonra anahtarı aç.", "拖到“屏幕录制”列表中（或点按 + 并在“应用程序”中选择 Tunluk），然后打开对应开关。")
         }
         if PermissionCopy.modern {
             if granted { return PermissionCopy.limited }
@@ -269,7 +269,7 @@ private struct PermissionPanelView: View {
                      "İstek görünmüyorsa Gizlilik ve Güvenlik’te Tunluk’u bul ve yalnızca seçtiğin uygulamalara izin ver.",
                      "没有提示？请在“隐私与安全性”中检查 Tunluk，仅允许所选 App。")
         }
-        return L("Drop it in the Accessibility list, then turn it on.", "Erişilebilirlik listesine bırak, sonra anahtarı aç.")
+        return L("Drop it in the Accessibility list (or press + and pick Tunluk in Applications), then turn it on.", "Erişilebilirlik listesine bırak (ya da + ile Uygulamalar’dan Tunluk’u seç), sonra anahtarı aç.", "拖到“辅助功能”列表中（或点按 + 并在“应用程序”中选择 Tunluk），然后打开对应开关。")
     }
 
     var body: some View {
