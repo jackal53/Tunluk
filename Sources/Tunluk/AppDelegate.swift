@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var windowSwitcher: WindowSwitcher?
     private var keyboardTiling: KeyboardTilingController?
     private var trustTimer: Timer?
+    private var trustedRetries = 0
     private var middleScroll: MiddleScrollController?
     private var pauseController: PauseController?
 
@@ -40,10 +41,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 drag.start()
                 keyboardTiling = KeyboardTilingController(settings: settings, drag: drag)
                 keyboardTiling?.start()
+                if keyboardTiling?.isInstalled == false { waitForTrust() }
             }
         } else {
             // The welcome window explains and asks for the permission itself.
-            if !OnboardingWindowController.shared.isNeeded { Permissions.prompt() }
+            if !OnboardingWindowController.shared.isNeeded { PermissionHelper.shared.registerAccessibility() }
             waitForTrust()
         }
         middleScroll = MiddleScrollController(settings: settings)
@@ -63,14 +65,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             keyboardTiling?.stop()
         }
+        middleScroll?.sync()
         if Permissions.isTrusted {
             if !drag.isRunning && !OnboardingWindowController.shared.isNeeded { drag.start() }
-            trustTimer?.invalidate(); trustTimer = nil
+            // An event tap can fail right after a grant; retry for a while until everything is running.
+            let running = drag.isRunning && keyboardTiling?.isInstalled != false && middleScroll?.needsRetry != true
+            if OnboardingWindowController.shared.isNeeded || running || trustedRetries >= 20 {
+                trustTimer?.invalidate(); trustTimer = nil; trustedRetries = 0
+            } else {
+                trustedRetries += 1
+                waitForTrust()
+            }
         } else {
+            trustedRetries = 0
             drag.stop()
             waitForTrust()
         }
-        middleScroll?.sync()
         menuBar.refresh()
     }
 

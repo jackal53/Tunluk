@@ -57,7 +57,7 @@ final class KeyboardTilingController {
         port = nil; source = nil; swallowedKeyDown.removeAll()
     }
 
-    /// Returns true when the event must be consumed. Cheap: no AX work here.
+    /// Returns true when the event must be consumed. Only check trust for matching shortcuts, never query windows in the tap.
     private func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
@@ -70,9 +70,9 @@ final class KeyboardTilingController {
             guard let action = KeyboardTiling.action(keyCode: key, control: f.contains(.maskControl),
                                                      shift: f.contains(.maskShift), command: f.contains(.maskCommand),
                                                      option: f.contains(.maskAlternate)) else { return false }
-            guard settings.enabled, settings.keyboardTiling, Permissions.isTrusted,
+            guard settings.enabled, settings.keyboardTiling, !Permissions.scopeUnavailable,
                   let app = NSWorkspace.shared.frontmostApplication,
-                  drag.canPlaceFromKeyboard(pid: app.processIdentifier) else { return false }
+                  drag.canPlaceFromKeyboard(pid: app.processIdentifier), Permissions.canControl(app) else { return false }
             swallowedKeyDown.insert(key)
             if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
                 let pid = app.processIdentifier
@@ -107,7 +107,8 @@ final class KeyboardTilingController {
                 && Geometry.display(at: CGPoint(x: w.bounds.midX, y: w.bounds.midY), in: displays)?.id == display.id
         }
         for w in candidates {
-            guard let ax = AXWindow.find(pid: w.pid, at: CGPoint(x: w.bounds.midX, y: w.bounds.midY), matching: w.bounds)
+            guard Permissions.canControl(pid: w.pid),
+                  let ax = AXWindow.find(pid: w.pid, at: CGPoint(x: w.bounds.midX, y: w.bounds.midY), matching: w.bounds)
             else { continue }
             drag.placeFromKeyboard(ax, id: w.id, zone: left ? .rightHalf : .leftHalf, pair: true)
             return
@@ -120,7 +121,7 @@ final class KeyboardTilingController {
 
     @discardableResult
     func placeFocusedWindow(pid: pid_t, zone: SnapZone, pair: Bool = false) -> PlacedWindow? {
-        guard drag.canPlaceFromKeyboard(pid: pid),
+        guard drag.canPlaceFromKeyboard(pid: pid), Permissions.canControl(pid: pid),
               let focused = focusedWindow(pid: pid), let focusedID = windowID(of: focused),
               let frame = focused.frame else { return nil }
         let display = Geometry.display(at: CGPoint(x: frame.midX, y: frame.midY), in: DisplayManager.displays())
@@ -128,8 +129,10 @@ final class KeyboardTilingController {
         return PlacedWindow(id: focusedID, display: display)
     }
 
-    /// Cheap check (no Accessibility calls): Tunluk runs, not Tunluk itself, app not excluded.
-    func canPlace(pid: pid_t) -> Bool { drag.canPlaceFromKeyboard(pid: pid) }
+    /// Check the target permission without querying its windows.
+    func canPlace(pid: pid_t) -> Bool {
+        drag.canPlaceFromKeyboard(pid: pid) && Permissions.canControl(pid: pid)
+    }
 
     private func focusedWindow(pid: pid_t) -> AXWindow? {
         let app = AXUIElementCreateApplication(pid)

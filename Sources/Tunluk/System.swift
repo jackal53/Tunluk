@@ -2,12 +2,31 @@ import AppKit
 import ApplicationServices
 import ServiceManagement
 import TunlukCore
+import TunlukFront
 
 enum Permissions {
     static var isTrusted: Bool { AXIsProcessTrusted() }
 
-    static func prompt() {
-        PermissionHelper.shared.registerAccessibility()
+    // A global trust check can succeed with access to a single app on macOS 27.3.
+    // Query on demand. Users may change the scope without restarting Tunluk.
+    static var isLimited: Bool { isTrusted && TunlukControlScope(nil) == 0 }
+    // Only SDK support is constant. Never cache a permission decision.
+    static let scopeUnavailable: Bool = {
+        if #available(macOS 27.3, *) { return TunlukControlScope(nil) < 0 }
+        return false
+    }()
+
+    static func canControl(pid: pid_t) -> Bool {
+        guard let app = NSRunningApplication(processIdentifier: pid) else { return false }
+        return canControl(app)
+    }
+
+    static func canControl(_ app: NSRunningApplication) -> Bool {
+        if TunlukControlScope(nil) == 1 { return true }   // all-apps grant
+        let scope = app.bundleIdentifier.map { TunlukControlScope($0) } ?? TunlukControlScope(nil)
+        // Older SDKs retain normal AX enforcement. Don't intercept shortcuts
+        // when the running system has per-app grants we cannot query.
+        return scope < 0 ? isTrusted : scope == 1
     }
 
     static func openAccessibilitySettings() {

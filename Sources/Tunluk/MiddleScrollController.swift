@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import QuartzCore
 import TunlukCore
 
 /// Beta: hold the middle button and move to scroll. A press without movement stays an ordinary middle click.
@@ -13,6 +14,7 @@ final class MiddleScrollController {
     private var port: CFMachPort?
     private var source: CFRunLoopSource?
     private var timer: Timer?
+    private var invalidateDisplayLink: (() -> Void)?
     private var state = State.idle
     private var anchor = CGPoint.zero
     /// Copy of the consumed press, replayed if it turns out to be a plain click.
@@ -23,6 +25,7 @@ final class MiddleScrollController {
     private var silentPress = false
     private var velocity = CGPoint.zero
     private var remainder = CGPoint.zero
+    private var cadence = MiddleScrollLogic.Cadence(fps: 120)
     private var lastTick: TimeInterval = 0
     private var pressedAt: TimeInterval = 0
     /// Seconds the pointer has stayed away on the same side; drives the speed-up.
@@ -42,15 +45,26 @@ final class MiddleScrollController {
                 self?.stop()
             }
         }
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            // A detached display may stop delivering frames before mouse-up.
+            self?.stop()
+        }
         sync()
     }
 
     /// Installs or removes the event tap; nothing runs while the feature is off.
     func sync() {
-        let wanted = settings.middleScrollEnabled && settings.enabled && Permissions.isTrusted
-            && !OnboardingWindowController.shared.isNeeded
         if wanted { install() } else { remove() }
     }
+
+    private var wanted: Bool {
+        settings.middleScrollEnabled && settings.enabled && Permissions.isTrusted
+            && !OnboardingWindowController.shared.isNeeded
+    }
+
+    /// True while the feature should run but its event tap could not be created.
+    var needsRetry: Bool { wanted && !(port.map { CGEvent.tapIsEnabled(tap: $0) } ?? false) }
 
     private func install() {
         if let port, CGEvent.tapIsEnabled(tap: port) { return }
@@ -120,7 +134,7 @@ final class MiddleScrollController {
             state = .pending
             anchor = event.location
             pressed = event.copy()
-            startTimer()
+            startFrames()
             return true
         case .otherMouseUp:
             guard swallowRelease else { return false }
@@ -146,7 +160,7 @@ final class MiddleScrollController {
     /// Allowed by default. Order: frontmost-window checks, user lists, built-in deny (cached per app), light AX veto.
     private func isAllowed(at point: CGPoint) -> Bool {
         guard let app = NSWorkspace.shared.frontmostApplication, let id = app.bundleIdentifier,
-              !settings.excludedBundleIDs.contains(id),
+              !settings.excludedBundleIDs.contains(id), Permissions.canControl(app),
               let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
                 as? [[String: Any]] else { return false }
         var frame: CGRect?
@@ -249,15 +263,39 @@ final class MiddleScrollController {
         }
     }
 
-    private func startTimer() {
-        lastTick = ProcessInfo.processInfo.systemUptime
-        pressedAt = lastTick
-        let t = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self] _ in self?.tick() }
+    private func startFrames() {
+        pressedAt = ProcessInfo.processInfo.systemUptime
+        let screens = NSScreen.screens
+        let point = NSPoint(x: anchor.x, y: (screens.first?.frame.height ?? 0) - anchor.y)
+        if #available(macOS 14.0, *), let screen = screens.first(where: { $0.frame.contains(point) }) {
+            lastTick = 0
+            let link = screen.displayLink(target: self, selector: #selector(displayFrame(_:)))
+            let fps = Float(max(60, screen.maximumFramesPerSecond))
+            cadence = MiddleScrollLogic.Cadence(fps: Double(fps))
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: fps, preferred: fps)
+            invalidateDisplayLink = { link.invalidate() }
+            link.add(to: .main, forMode: .common)
+            return
+        }
+
+        cadence = MiddleScrollLogic.Cadence(fps: 120)
+        lastTick = pressedAt
+        let t = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self] _ in
+            self?.tick(at: ProcessInfo.processInfo.systemUptime)
+        }
         RunLoop.main.add(t, forMode: .common)
         timer = t
     }
 
+    @available(macOS 14.0, *)
+    @objc private func displayFrame(_ link: CADisplayLink) {
+        if lastTick == 0 { lastTick = link.timestamp }
+        tick(at: link.targetTimestamp, interval: link.targetTimestamp - link.timestamp)
+    }
+
     private func stop() {
+        invalidateDisplayLink?()
+        invalidateDisplayLink = nil
         timer?.invalidate()
         timer = nil
         state = .idle
@@ -269,11 +307,11 @@ final class MiddleScrollController {
         hideMarker()
     }
 
-    private func tick() {
-        let now = ProcessInfo.processInfo.systemUptime
-        let dt = min(now - lastTick, 0.05)
-        lastTick = now
-        if now - pressedAt > 120 { stop(); return }
+    private func tick(at time: TimeInterval, interval: TimeInterval? = nil) {
+        guard state != .idle, time > lastTick else { return }
+        let dt = cadence.step(elapsed: time - lastTick, interval: interval)
+        lastTick = time
+        if ProcessInfo.processInfo.systemUptime - pressedAt > 120 { stop(); return }
 
         var target = CGPoint.zero
         if state != .gliding {
@@ -293,13 +331,13 @@ final class MiddleScrollController {
             target = CGPoint(x: -factor * MiddleScrollLogic.speed(offset: dx), y: -factor * MiddleScrollLogic.speed(offset: dy, held: held))
         }
 
-        let tau = state == .gliding ? 0.12 : 0.08
-        velocity.x = MiddleScrollLogic.ease(velocity.x, to: target.x, dt: dt, tau: tau)
-        velocity.y = MiddleScrollLogic.ease(velocity.y, to: target.y, dt: dt, tau: tau)
-        if state == .gliding && hypot(velocity.x, velocity.y) < 30 { stop(); return }
+        let gliding = state == .gliding
+        let dx = MiddleScrollLogic.advance(&velocity.x, target: target.x, dt: dt, gliding: gliding)
+        let dy = MiddleScrollLogic.advance(&velocity.y, target: target.y, dt: dt, gliding: gliding)
+        if gliding && hypot(velocity.x, velocity.y) < 8 { stop(); return }
 
-        let y = MiddleScrollLogic.take(&remainder.y, adding: velocity.y * CGFloat(dt))
-        let x = MiddleScrollLogic.take(&remainder.x, adding: velocity.x * CGFloat(dt))
+        let y = MiddleScrollLogic.take(&remainder.y, adding: dy)
+        let x = MiddleScrollLogic.take(&remainder.x, adding: dx)
         guard x != 0 || y != 0,
               let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
                                   wheel1: y, wheel2: x, wheel3: 0) else { return }

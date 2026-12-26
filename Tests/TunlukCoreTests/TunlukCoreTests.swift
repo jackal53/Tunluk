@@ -547,6 +547,73 @@ final class MiddleScrollLogicTests: XCTestCase {
         XCTAssertEqual(MiddleScrollLogic.boost(held: 10), MiddleScrollLogic.maxBoost)
     }
 
+    func testScrollDistanceAcrossRefreshRates() {
+        func distance(_ fps: Int) -> CGFloat {
+            var velocity: CGFloat = 0
+            var distance: CGFloat = 0
+            for target: CGFloat in [800, 200, -600, 0] {
+                for _ in 0..<fps {
+                    distance += MiddleScrollLogic.advance(&velocity, target: target, dt: 1 / Double(fps), gliding: target == 0)
+                }
+            }
+            return distance
+        }
+        XCTAssertEqual(distance(60), distance(120), accuracy: 0.0001)
+        XCTAssertEqual(distance(60), distance(144), accuracy: 0.0001)
+        XCTAssertEqual(distance(60), distance(165), accuracy: 0.0001)
+    }
+
+    func testScrollDropsMissedFramesAt165Hz() {
+        var cadence = MiddleScrollLogic.Cadence(fps: 165)
+        let frame = 1.0 / 165
+        XCTAssertEqual(cadence.step(elapsed: 0.08, interval: frame), frame, accuracy: 1e-9)
+        XCTAssertEqual(cadence.step(elapsed: 0.08, interval: 0.08), frame, accuracy: 1e-9)
+        XCTAssertEqual(cadence.step(elapsed: frame, interval: frame), frame, accuracy: 1e-9)
+        XCTAssertEqual(cadence.step(elapsed: 0), 0)
+        XCTAssertEqual(cadence.step(elapsed: 0.05), frame, accuracy: 1e-9)
+    }
+
+    func testScrollStallImmediatelyAfterSwitchTo165Hz() {
+        var cadence = MiddleScrollLogic.Cadence(fps: 60)
+        let frame = 1.0 / 165
+        _ = cadence.step(elapsed: 1.0 / 60, interval: 1.0 / 60)
+        XCTAssertEqual(cadence.step(elapsed: frame, interval: frame), frame, accuracy: 1e-9)
+        XCTAssertEqual(cadence.step(elapsed: 2 * frame, interval: 2 * frame), frame, accuracy: 1e-9)
+    }
+
+    func testScrollJitterAndRefreshChange() {
+        var cadence = MiddleScrollLogic.Cadence(fps: 165)
+        let frame = 1.0 / 165
+        for factor in [0.91, 1.09, 0.95, 1.05] {
+            XCTAssertEqual(cadence.step(elapsed: frame * factor, interval: frame), frame, accuracy: 1e-9)
+        }
+        for _ in 0..<20 { _ = cadence.step(elapsed: 1.0 / 60, interval: 1.0 / 60) }
+        XCTAssertEqual(cadence.step(elapsed: 1.0 / 60, interval: 1.0 / 60), 1.0 / 60, accuracy: 1e-9)
+        XCTAssertEqual(cadence.step(elapsed: frame, interval: frame), frame, accuracy: 1e-9)
+    }
+
+    func testScrollAcceleratesGraduallyAndBrakesFasterThanGlide() {
+        var velocity: CGFloat = 0
+        let first = MiddleScrollLogic.advance(&velocity, target: 600, dt: 1.0 / 60, gliding: false)
+        let next = MiddleScrollLogic.advance(&velocity, target: 600, dt: 1.0 / 60, gliding: false)
+        XCTAssertTrue(first > 0 && first < next && next < 10)
+        var glide = velocity
+        let brakeDistance = MiddleScrollLogic.advance(&velocity, target: 0, dt: 0.05, gliding: false)
+        let glideDistance = MiddleScrollLogic.advance(&glide, target: 0, dt: 0.05, gliding: true)
+        XCTAssertTrue(brakeDistance > 0 && brakeDistance < glideDistance)
+        XCTAssertTrue(velocity < glide)
+    }
+
+    func testScrollReversalAndDuplicateFrame() {
+        var velocity: CGFloat = 600
+        XCTAssertEqual(MiddleScrollLogic.advance(&velocity, target: -600, dt: 0, gliding: false), 0)
+        XCTAssertEqual(velocity, 600)
+        for _ in 0..<2 {
+            _ = MiddleScrollLogic.advance(&velocity, target: -600, dt: 1.0 / 60, gliding: false)
+        }
+        XCTAssertTrue(velocity < 0)
+    }
+
     func testFractionsAreCarriedOver() {
         var remainder: CGFloat = 0
         XCTAssertEqual(MiddleScrollLogic.take(&remainder, adding: 0.6), 0)

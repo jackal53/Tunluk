@@ -1043,28 +1043,6 @@ final class WindowSwitcher {
         releaseTimer?.invalidate(); releaseTimer = nil
     }
 
-    /// Thumbnails need Screen Recording. Setup does not ask for it; after the first switch the user
-    /// is offered it once (later: Settings or the menu bar). Shown after the panel closes, so the
-    /// Command-key session is never interrupted.
-    private func askForScreenRecordingOnce() {
-        let key = "screenRecordingOffered"
-        guard !CGPreflightScreenCaptureAccess(), !UserDefaults.standard.bool(forKey: key) else { return }
-        let currentGeneration = generation
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
-            guard self?.generation == currentGeneration, !CGPreflightScreenCaptureAccess() else { return }
-            UserDefaults.standard.set(true, forKey: key)
-            let alert = NSAlert()
-            alert.messageText = L("Show window thumbnails?", "Pencerelerin küçük resmini göstereyim mi?")
-            alert.informativeText = L("The window switcher needs Screen Recording permission to show window thumbnails. Images stay in memory and are never saved or sent. If you decline, the switcher shows app icons.", "Pencere değiştiricide küçük resimleri göstermek için Ekran Kaydı izni gerekir. Görüntüler yalnızca bellekte tutulur, kaydedilmez ve hiçbir yere gönderilmez. İzin vermezsen uygulama simgeleri gösterilir.")
-            alert.addButton(withTitle: L("Grant permission", "İzin ver"))
-            alert.addButton(withTitle: L("Not now", "Şimdi değil"))
-            let previous = NSWorkspace.shared.frontmostApplication
-            NSApp.activate(ignoringOtherApps: true)
-            if alert.runModal() == .alertFirstButtonReturn { PermissionHelper.shared.request(.screenRecording) }
-            else { previous?.activate() }   // give focus back to the window just switched to
-        }
-    }
-
     private func close(commit: Bool) {
         guard isOpen else { return }
         if commit && model.loading && !model.filtered.indices.contains(model.selected) {
@@ -1089,7 +1067,6 @@ final class WindowSwitcher {
         // Start activating before the panel goes away, so the AX work does not wait for it
         // and the chosen window appears as the panel disappears (no gap / flash).
         if commit, model.filtered.indices.contains(model.selected) {
-            askForScreenRecordingOnce()
             let window = model.filtered[model.selected]
             logger.info("switcher activate pid=\(window.pid) minimized=\(window.minimized) count=\(self.model.windows.count)")
             record(window.id < 0xF0000000 ? .id(window.id) : .frame(window.pid, window.frame))

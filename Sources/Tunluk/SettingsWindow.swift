@@ -122,6 +122,7 @@ final class SettingsViewModel: ObservableObject {
 
     @Published var launchAtLogin: Bool
     @Published var loginError: String?
+    @Published var limited = Permissions.isLimited
     @Published var trusted: Bool
     @Published var tilingConflict: Bool
     @Published var tiledMargins: Bool
@@ -169,7 +170,7 @@ final class SettingsViewModel: ObservableObject {
         screenRecordingAllowed = CGPreflightScreenCaptureAccess()
         launchAtLogin = LoginItem.isEnabled
         trusted = Permissions.isTrusted
-        screenRecordingAllowed = CGPreflightScreenCaptureAccess()
+        limited = Permissions.isLimited
         tilingConflict = NativeTiling.edgeTilingProbablyOn
         let margins = SystemWindowAppearance.tiledMargins
         tiledMargins = margins ?? false   // a missing key means no margins on this macOS
@@ -216,6 +217,7 @@ final class SettingsViewModel: ObservableObject {
         if screenRecordingAllowed != recording { screenRecordingAllowed = recording }
         switcherTapFailed = WindowSwitcher.commandTabTapFailed
         trusted = Permissions.isTrusted
+        limited = Permissions.isLimited
         tilingConflict = NativeTiling.edgeTilingProbablyOn
         launchAtLogin = LoginItem.isEnabled
         refreshAppearance()
@@ -401,6 +403,16 @@ struct SettingsView: View {
     @StateObject private var vm = SettingsViewModel()
     @StateObject private var navigation: SettingsNavigation
     @FocusState private var focusedPage: SettingsPage?
+
+    private var screenPermission: some View {
+        SStatusRow(label: PermissionCopy.screenTitle,
+                   help: L("Optional for previews. Audio-only access cannot show windows. Tunluk records no sound. Without screen access, the switcher shows icons.",
+                           "Önizlemeler için isteğe bağlı. Yalnızca ses izniyle pencere görüntülenemez. Tunluk ses kaydetmez. Ekran izni yoksa simgeler gösterilir.",
+                           "窗口预览为可选功能。仅允许录音无法预览窗口。Tunluk 不录音，未授权录屏时显示图标。"),
+                   allowed: vm.screenRecordingAllowed) {
+            vm.requestScreenRecording()
+        }
+    }
 
     /// Upper bound for the window height: pages size to their content up to this, then scroll.
     private let maxHeight: CGFloat
@@ -595,12 +607,17 @@ struct SettingsView: View {
             }
 
             SGroup(L("Permissions", "İzinler")) {
-                SStatusRow(label: L("Accessibility", "Erişilebilirlik"),
-                           help: vm.trusted
-                               ? L("Tunluk can move and resize windows.", "Tunluk pencereleri taşıyıp boyutlandırabilir.")
+                SStatusRow(label: PermissionCopy.controlTitle,
+                           help: Permissions.scopeUnavailable ? PermissionCopy.scopeWarning : PermissionCopy.modern
+                               ? L("Choose which apps Tunluk can move and resize. If a window does not respond, check its app here.",
+                                   "Tunluk’un yönetebileceği uygulamaları seç. Bir pencere taşınmıyorsa uygulamanın iznini buradan kontrol et.",
+                                   "选择允许 Tunluk 移动和调整窗口大小的 App。若窗口无响应，请检查该 App 的权限。")
                                : L("Needed to move and resize windows.", "Pencereleri taşımak ve boyutlandırmak için gerekli."),
-                           allowed: vm.trusted) {
+                           allowed: vm.trusted || vm.limited, limited: vm.limited, manage: PermissionCopy.modern || vm.limited) {
                     Permissions.openAccessibilitySettings()
+                }
+                if #available(macOS 14, *) {
+                    screenPermission
                 }
             }
 
@@ -805,8 +822,9 @@ struct SettingsView: View {
                         SInfoRow(L("While Tunluk is running, this shortcut opens Tunluk’s switcher instead of the macOS app switcher.",
                                    "Bu seçenekte Tunluk çalışırken macOS’in kendi uygulama değiştiricisi bu tuşla açılmaz."))
                         if vm.switcherTapFailed {
-                            SInfoRow(L("The selected shortcut requires Accessibility permission. The shortcut may be unavailable until you grant it.",
-                                       "Seçili kısayol için Erişilebilirlik izni gerekir. İzin verene kadar kısayol çalışmayabilir."),
+                            SInfoRow(L("Shortcut unavailable. Check window control access and try again.",
+                                       "Kısayol kullanılamıyor. Pencere denetimi iznini kontrol edip tekrar dene.",
+                                       "快捷键不可用。请检查窗口控制权限后重试。"),
                                      warning: true)
                         }
                     }
@@ -869,13 +887,8 @@ struct SettingsView: View {
                                isOn: $vm.switcherPreviewSelected)
                 }
 
-                SGroup(L("Permissions", "İzinler")) {
-                    SStatusRow(label: L("Screen Recording", "Ekran Kaydı"),
-                               help: L("Without permission, the switcher shows app icons. Screen Recording enables thumbnails.",
-                                       "İzin olmadan uygulama simgeleri gösterilir; küçük resimler için Ekran Kaydı izni gerekir."),
-                               allowed: vm.screenRecordingAllowed) {
-                        vm.requestScreenRecording()
-                    }
+                if #available(macOS 14, *) {
+                    SGroup(L("Permissions", "İzinler")) { screenPermission }
                 }
             }
         }
@@ -1170,20 +1183,26 @@ private struct SStatusRow: View {
     let label: String
     let help: String
     let allowed: Bool
+    var limited = false
+    var manage = false
     let action: () -> Void
 
     var body: some View {
         SRow(label, help: help) {
             if allowed {
-                Label(L("Allowed", "İzin verildi"), systemImage: "checkmark.circle.fill")
+                Label(manage && Permissions.scopeUnavailable ? L("Check access", "İzni kontrol et", "检查权限") : limited ? L("Selected apps", "Seçili uygulamalar", "所选 App") : L("Allowed", "İzin verildi"), systemImage: (limited || (manage && Permissions.scopeUnavailable)) ? "circle.lefthalf.filled" : "checkmark.circle.fill")
                     .font(BrandFont.text(12))
                     .foregroundColor(settingsSilver)
+                if manage {
+                    Button(L("Manage", "Yönet", "管理"), action: action).buttonStyle(SettingsButton())
+                }
             } else {
                 HStack(spacing: 10) {
                     Label(L("Not allowed", "İzin verilmedi"), systemImage: "exclamationmark.circle.fill")
                         .font(BrandFont.text(12))
                         .foregroundColor(settingsHelp)
-                    Button(L("Open System Settings", "Sistem Ayarları’nı aç"), action: action)
+                    Button(manage ? L("Choose Apps…", "Uygulama Seç…", "选择 App…")
+                                  : L("Open System Settings", "Sistem Ayarları’nı aç", "打开系统设置"), action: action)
                         .buttonStyle(SettingsPrimaryButton())
                 }
             }

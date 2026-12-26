@@ -246,7 +246,8 @@ final class OnboardingVisibility: ObservableObject {
     @Published var splashPhase = 0
     @Published var doneAppeared = false
     @Published var trusted = Permissions.isTrusted
-    @Published var recording = CGPreflightScreenCaptureAccess()
+    @Published var limited = Permissions.isLimited
+    @Published var recording = false
     var trustedGrantTime: Date?
     var recordingGrantTime: Date?
     @Published var login = LoginItem.isEnabled
@@ -269,7 +270,9 @@ final class OnboardingVisibility: ObservableObject {
     }
     func refresh() {
         let newTrusted = Permissions.isTrusted
-        let newRecording = CGPreflightScreenCaptureAccess()
+        let newLimited = Permissions.isLimited
+        if limited != newLimited { limited = newLimited }
+        let newRecording = step == 5 && CGPreflightScreenCaptureAccess()
         if newTrusted && !trusted { trustedGrantTime = Date() }
         if newRecording && !recording { recordingGrantTime = Date() }
         if trusted != newTrusted { trusted = newTrusted }
@@ -293,7 +296,8 @@ private struct OnboardingView: View {
     private let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     private let blue = Color(red: 0.28, green: 0.56, blue: 0.98)
     init(initialStep: Int = 0, debug: Bool = false, renderTime: Double? = nil, simulatedGranted: Bool = false) {
-        _state = StateObject(wrappedValue: OnboardingState(step: min(initialStep, 7), welcome: initialStep == 8))
+        let step = initialStep == 5 && !Self.setupSteps.contains(5) ? 6 : min(initialStep, 7)
+        _state = StateObject(wrappedValue: OnboardingState(step: step, welcome: initialStep == 8))
         self.debug = debug
         self.renderTime = renderTime
         self.simulatedGranted = simulatedGranted
@@ -553,16 +557,24 @@ private struct OnboardingView: View {
                         .font(BrandFont.text(32, .ultraLight)).foregroundStyle(Silver.base)
                 }
             }.frame(width: 64, height: 64).padding(.bottom, 16).accessibilityHidden(true)
-            Text(["", "", "", "", L("Accessibility permission", "Erişilebilirlik izni"), L("Screen Recording permission", "Ekran Kaydı izni"),
+            Text(["", "", "", "", PermissionCopy.modern ? L("Window control", "Pencere denetimi", "窗口控制") : L("Accessibility permission", "Erişilebilirlik izni"),
+                  L("Window previews", "Pencere önizlemeleri", "窗口预览"),
                   L("Choose your preferences", "Tercihlerini belirle"), L("You’re ready!", "Hazırsın!")][clamped: state.step])
                 .font(BrandFont.text(28, .medium)).tracking(-0.4).foregroundStyle(Silver.white)
                 .blur(radius: 6 * (1 - Motion.smooth(time, 0.12, 0.45)))
                 .offset(y: 8 * (1 - Motion.smooth(time, 0.12, 0.45)))
-            Text(["", "", "", "", L("Tunluk needs this permission to move and snap windows.", "Pencereleri sürükleyip yerleştirmek için bu izin gerekir."),
-                  L("Optional. Enables window thumbnails in the switcher.", "Pencere değiştiricide küçük resimler için kullanılır. İsteğe bağlıdır."),
+            Text(["", "", "", "", PermissionCopy.modern ? L(
+                      "Choose which apps Tunluk can move and resize windows in. You can also set this up later.",
+                      "Pencerelerini taşımak ve boyutlandırmak istediğin uygulamaları seç. Bunu daha sonra da yapabilirsin.",
+                      "选择允许 Tunluk 移动窗口和调整窗口大小的 App。你也可以稍后设置。") : L("Tunluk needs this permission to move and snap windows.", "Pencereleri sürükleyip yerleştirmek için bu izin gerekir."),
+                  L("Screen access is optional. Skip to use app icons instead of previews. Tunluk doesn’t capture audio.",
+                    "Ekran izni isteğe bağlı. Atlarsan önizlemeler yerine uygulama simgeleri görünür. Tunluk ses kaydetmez.",
+                    "屏幕权限可选。跳过后将显示 App 图标。Tunluk 不录音。"),
                   L("You can change these later in Settings.", "Bunları daha sonra Ayarlar’dan değiştirebilirsin."),
                   L("Tunluk is running in the background. Try dragging a window to the edge of the screen.", "Tunluk arka planda çalışıyor. Bir pencereyi ekranın kenarına sürükleyerek dene.")][clamped: state.step])
-                .font(BrandFont.text(14)).foregroundStyle(Silver.mid).padding(.top, 9)
+                .font(BrandFont.text(14)).foregroundStyle(Silver.mid)
+                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 510).padding(.top, 9)
                 .blur(radius: 6 * (1 - Motion.smooth(time, 0.26, 0.45)))
                 .offset(y: 8 * (1 - Motion.smooth(time, 0.26, 0.45)))
             setupCard(time: time).padding(.top, 20)
@@ -571,13 +583,13 @@ private struct OnboardingView: View {
     }
     @ViewBuilder private func setupCard(time: Double) -> some View {
         if state.step == 4 {
-            permissionCard(state.trusted || simulatedGranted, L("Accessibility", "Erişilebilirlik"),
+            permissionCard(state.trusted || state.limited || simulatedGranted, PermissionCopy.controlTitle,
                            grantAge: renderTime == nil ? state.trustedGrantTime.map { Date().timeIntervalSince($0) } : time - 0.8) {
                 Permissions.openAccessibilitySettings()
                 state.refresh()
             }
         } else if state.step == 5 {
-            permissionCard(state.recording || simulatedGranted, L("Screen Recording", "Ekran Kaydı"),
+            permissionCard(state.recording || simulatedGranted, PermissionCopy.screenTitle,
                            grantAge: renderTime == nil ? state.recordingGrantTime.map { Date().timeIntervalSince($0) } : time - 0.8) {
                 PermissionHelper.shared.request(.screenRecording)
                 state.refresh()
@@ -612,7 +624,13 @@ private struct OnboardingView: View {
     }
     private func permissionCard(_ allowed: Bool, _ title: String, grantAge: Double?,
                                 action: @escaping () -> Void) -> some View {
+        let manage = state.step == 4 && PermissionCopy.modern
+        let limited = state.step == 4 && state.limited
         let granted = allowed ? Motion.smooth(grantAge ?? 1, 0, 0.5) : 0
+        let actionTitle = allowed ? L("Manage", "Yönet", "管理")
+            : manage ? L("Choose Apps…", "Uygulama Seç…", "选择 App…")
+            : state.step == 5 ? L("Allow Previews…", "Önizlemeye İzin Ver…", "允许预览…")
+            : L("Grant permission", "İzin ver", "授予权限")
         return HStack(spacing: 15) {
             ZStack {
                 Circle().stroke(Silver.base.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [2, 3]))
@@ -625,13 +643,25 @@ private struct OnboardingView: View {
             }.frame(width: 20)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).fontWeight(.semibold).foregroundStyle(Silver.white)
-                Text(allowed ? L("Permission granted", "İzin verildi") : L("Waiting for permission", "İzin bekleniyor"))
+                Text(state.step == 4 && allowed && Permissions.scopeUnavailable ? PermissionCopy.scopeWarning : limited ? PermissionCopy.limited : allowed ? L("Permission granted", "İzin verildi") : L("Not enabled", "Etkin değil", "未启用"))
                     .font(BrandFont.text(10)).foregroundStyle(Silver.base)
             }
             Spacer()
-            if !allowed { Button(L("Grant permission", "İzin ver"), action: action).buttonStyle(OnboardingOutlineButton()) }
+            if !allowed || manage || limited {
+                Button(actionTitle, action: action)
+                    .fixedSize()
+                    .buttonStyle(OnboardingOutlineButton())
+            }
         }
         .frame(width: 480).padding(20).modifier(SilverCard())
+    }
+    private var nextTitle: String {
+        if state.step == 7 { return L("Finish", "Bitir", "完成") }
+        if !simulatedGranted && ((state.step == 4 && !state.trusted && !state.limited)
+                                || (state.step == 5 && !state.recording)) {
+            return L("Skip for now", "Şimdilik atla", "暂时跳过")
+        }
+        return L("Next", "İleri", "下一步")
     }
     private var footer: some View {
         VStack(spacing: 21) {
@@ -652,23 +682,26 @@ private struct OnboardingView: View {
                 }
                 Spacer()
                 Button(L("Cancel", "Vazgeç")) { cancel() }.buttonStyle(OnboardingTextButton())
-                Button(L("Back", "Geri")) { state.direction = -1; withAnimation(reduceMotion ? nil : .spring(response: 0.58, dampingFraction: 0.83)) { state.step = state.step - 1 } }
+                Button(L("Back", "Geri")) { state.direction = -1; withAnimation(reduceMotion ? nil : .spring(response: 0.58, dampingFraction: 0.83)) { state.step = Self.setupSteps.last(where: { $0 < state.step }) ?? 4 } }
                     .buttonStyle(OnboardingTextButton())
                     // Keeps its slot on the first page so Cancel and Next never move.
                     .opacity(state.step > 4 ? 1 : 0).disabled(state.step <= 4).accessibilityHidden(state.step <= 4)
-                Button(state.step == 7 ? L("Finish", "Bitir") : L("Next", "İleri")) { next() }
+                Button(nextTitle) { next() }
                     .buttonStyle(OnboardingPrimaryButton(color: Silver.white, minWidth: 104)).keyboardShortcut(.defaultAction)
             }
         }
     }
     /// Setup pages: Accessibility, Screen Recording (switcher thumbnails, optional), preferences, done.
     /// After "Quit & Reopen" the setup resumes on the Screen Recording page (see `stepKey`).
-    private static let setupSteps = [4, 5, 6, 7]
+    private static var setupSteps: [Int] {
+        if #available(macOS 14, *) { return [4, 5, 6, 7] }
+        return [4, 6, 7]
+    }
     /// Leave setup; it can be reopened from the menu bar (L("Welcome Screen…", "Hoş geldin ekranı…")).
     private func cancel() { if !debug { OnboardingWindowController.shared.close() } }
     private func next() {
         if state.step == 7 { if !state.welcome { state.welcomeStart = Date(); state.welcome = true } }
-        else { state.direction = 1; withAnimation(reduceMotion ? nil : .spring(response: 0.58, dampingFraction: 0.83)) { state.step = state.step == 0 ? 4 : state.step + 1 } }
+        else { state.direction = 1; withAnimation(reduceMotion ? nil : .spring(response: 0.58, dampingFraction: 0.83)) { state.step = Self.setupSteps.first(where: { $0 > state.step }) ?? 7 } }
     }
     @ViewBuilder private func logoView(_ size: CGFloat) -> some View {
         logoImage(size).accessibilityHidden(true)

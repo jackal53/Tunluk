@@ -104,11 +104,11 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let layout = MenuState.layout(enabled: settings.enabled, pausedUntil: settings.pausedUntil, now: Date(),
                                       accessibilityGranted: trusted, hasTargetApp: target != nil)
         if layout.showsAccessibilityWarning {
-            let w = item(L("Accessibility permission needed…", "Erişilebilirlik izni gerekli…"),
+            let w = item(L("\(PermissionCopy.controlTitle) permission needed…", "\(PermissionCopy.controlTitle) izni gerekli…", "需要\(PermissionCopy.controlTitle)权限…"),
                          #selector(openAccessibility), symbol: "exclamationmark.triangle.fill", tint: .systemOrange)
             menu.addItem(w)
         }
-        if !CGPreflightScreenCaptureAccess() {
+        if #available(macOS 14, *), !CGPreflightScreenCaptureAccess() {
             menu.addItem(item(L("Allow window thumbnails…", "Pencere küçük resimleri için izin ver…"),
                               #selector(openScreenRecording), symbol: "rectangle.on.rectangle"))
         }
@@ -121,7 +121,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             let titleItem = Self.sectionHeader(name)
             menu.addItem(titleItem); appSectionItems.append(titleItem)
 
-            let hasWindow = canPlace(app.processIdentifier)   // cheap: no Accessibility calls while the menu builds
+            let hasWindow = canPlace(app.processIdentifier)
             let placeItem = NSMenuItem(title: L("Place", "Yerleştir"), action: nil, keyEquivalent: "")
             placeItem.image = Self.symbol("rectangle.split.2x1")
             placeItem.submenu = placeMenu(enabled: hasWindow)

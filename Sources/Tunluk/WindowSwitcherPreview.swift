@@ -76,6 +76,7 @@ final class WindowSwitcherPreviewCache {
         let size = filter.contentRect.size
         let scale = CGFloat(filter.pointPixelScale)
         let config = SCStreamConfiguration()
+        config.capturesAudio = false
         let pixelWidth = max(1, size.width * scale)
         let pixelHeight = max(1, size.height * scale)
         let fit = min(1, 1280 / max(pixelWidth, pixelHeight))
@@ -153,6 +154,7 @@ final class WindowSwitcherPreviewCache {
             let pixelHeight = max(1, size.height * pixelScale)
             let scale = min(1, 640 / max(pixelWidth, pixelHeight))
             let config = SCStreamConfiguration()
+            config.capturesAudio = false
             config.width = max(1, Int((pixelWidth * scale).rounded()))
             config.height = max(1, Int((pixelHeight * scale).rounded()))
             config.scalesToFit = true

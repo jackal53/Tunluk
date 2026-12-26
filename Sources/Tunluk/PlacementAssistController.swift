@@ -246,7 +246,7 @@ final class PlacementAssistController {
                 !($0.element.map { CFEqual($0, anchor.element) } ?? false) &&
                 // Off-screen windows that Accessibility does not list can't be placed from here,
                 // and some apps keep hidden helper windows that never show (e.g. a second "Claude").
-                !($0.element == nil && $0.otherSpace) }
+                !($0.element == nil && $0.otherSpace) && Permissions.canControl(pid: $0.pid) }
             // Occupancy counts every window (also excluded apps / own windows), not only pickable ones.
             let occupied = others.filter { $0.zOrder != nil && !$0.hidden && !$0.minimized }
             let available = targets.filter { cell in

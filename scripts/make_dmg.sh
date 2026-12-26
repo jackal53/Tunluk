@@ -2,6 +2,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# Distribution builds need the public per-app control API introduced in SDK 27.3.
+sdk=$(xcrun --sdk macosx --show-sdk-version)
+if ! awk -F. '{ exit !($1 > 27 || ($1 == 27 && $2 >= 3)) }' <<< "$sdk"; then
+  echo "Tunluk distribution requires macOS SDK 27.3 or newer (found $sdk)." >&2
+  exit 1
+fi
 APP="build/Tunluk.app"
 # Always rebuild so the DMG never ships a stale app.
 bash scripts/build_app.sh

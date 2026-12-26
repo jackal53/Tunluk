@@ -1,6 +1,50 @@
 import AppKit
 import ApplicationServices
 import SwiftUI
+import TunlukFront
+import UniformTypeIdentifiers
+
+enum PermissionCopy {
+    // The per-app picker could not be completed on a real macOS 27.3.1 Mac, while the classic
+    // all-apps request works there. Keep the classic flow until per-app selection is verified.
+    static var modern: Bool { false }
+
+    static var controlTitle: String {
+        modern ? L("App control", "Uygulama denetimi", "App 控制")
+               : L("Accessibility", "Erişilebilirlik")
+    }
+
+    static var screenTitle: String {
+        if #available(macOS 14, *) {
+            return L("Screen & System Audio Recording", "Ekran ve Sistem Sesi Kaydı", "录屏与系统录音")
+        }
+        return L("Screen Recording", "Ekran Kaydı")
+    }
+
+    static var controlHelp: String {
+        L("Choose the apps whose windows you want to manage. macOS requests control of those apps.",
+          "Pencerelerini yönetmek istediğin uygulamaları seç. macOS bu uygulamaları denetlemek için izin ister.",
+          "选择要管理窗口的 App。macOS 会请求控制这些 App 的权限。")
+    }
+
+    static var settings: String {
+        L("Open System Settings", "Sistem Ayarları’nı aç", "打开系统设置")
+    }
+
+    static var screenHelp: String {
+        L("Optional for window previews. Audio-only access won’t show previews. Tunluk never captures audio.",
+          "Pencere önizlemeleri için isteğe bağlıdır. Yalnızca ses izni yeterli olmaz. Tunluk ses kaydetmez.",
+          "窗口预览需要屏幕权限，可跳过。仅允许录音无法显示预览。Tunluk 不采集音频。")
+    }
+
+    static var scopeWarning: String {
+        L("Update Tunluk to check app access", "Uygulama izinlerini görmek için Tunluk’u güncelle", "请更新 Tunluk 以检查 App 权限")
+    }
+
+    static var limited: String {
+        L("Access to selected apps", "Seçilen uygulamalara erişim", "仅限所选 App")
+    }
+}
 
 final class PermissionHelper {
     enum Kind { case accessibility, screenRecording }
@@ -12,31 +56,102 @@ final class PermissionHelper {
     private var granted = false
     private var closeTask: DispatchWorkItem?
 
+    private var selecting = false
+    private var requestedIDs: [String] = []
+
     private init() {}
 
+    static func openControlSettings() {
+        openPane(.accessibility)
+    }
+
+    private static func openPane(_ kind: Kind) {
+        let pane = kind == .accessibility ? "Privacy_Accessibility" : "Privacy_ScreenCapture"
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    private func chooseApplications() {
+        guard !selecting else { return }
+        selecting = true
+        defer { selecting = false }
+        close()
+        NSApp.activate(ignoringOtherApps: true)
+        if Permissions.isTrusted {
+            let alert = NSAlert()
+            alert.messageText = PermissionCopy.controlTitle
+            let canAdd = Permissions.isLimited
+            alert.informativeText = canAdd ? PermissionCopy.controlHelp :
+                L("Review Tunluk’s access in Privacy & Security.", "Tunluk’un izinlerini Gizlilik ve Güvenlik’te incele.", "在“隐私与安全性”中检查 Tunluk 的权限。")
+            if canAdd { alert.addButton(withTitle: L("Add apps", "Uygulama ekle", "添加 App")) }
+            alert.addButton(withTitle: PermissionCopy.settings)
+            alert.addButton(withTitle: L("Cancel", "Vazgeç", "取消")).keyEquivalent = "\u{1b}"
+            let answer = alert.runModal()
+            if answer == (canAdd ? NSApplication.ModalResponse.alertSecondButtonReturn : .alertFirstButtonReturn) {
+                Self.openControlSettings()
+                return
+            }
+            guard canAdd, answer == .alertFirstButtonReturn else { return }
+        }
+
+        let picker = NSOpenPanel()
+        picker.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        picker.allowedContentTypes = [.application]
+        picker.canChooseDirectories = false
+        picker.canChooseFiles = true
+        picker.allowsMultipleSelection = true
+        picker.message = PermissionCopy.controlHelp
+        picker.prompt = L("Request access", "İzin iste", "请求访问")
+        guard picker.runModal() == .OK, !picker.urls.isEmpty else { return }
+        var ids: [String] = []
+        // Skip Tunluk itself and anything without a usable bundle id instead of rejecting the whole selection.
+        for url in picker.urls {
+            guard let id = Bundle(url: url)?.bundleIdentifier, !id.isEmpty,
+                  id != Bundle.main.bundleIdentifier, !id.contains("*") else { continue }
+            if !ids.contains(id) { ids.append(id) }
+        }
+        guard !ids.isEmpty else {
+            let alert = NSAlert()
+            alert.messageText = L("Select valid apps other than Tunluk.", "Tunluk dışındaki geçerli uygulamaları seç.", "请选择 Tunluk 以外的有效 App。")
+            alert.runModal()
+            return
+        }
+        let result = TunlukRequestControl(ids as CFArray)
+        if result == 1 && ids.allSatisfy({ TunlukControlScope($0) == 1 }) { return }
+        show(.accessibility, targets: ids)
+    }
+
     func registerAccessibility() {
+        guard !PermissionCopy.modern else { return }
         let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
         _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
     }
 
     func request(_ kind: Kind) {
+        if kind == .accessibility && PermissionCopy.modern { chooseApplications(); return }
         // Register with TCC before opening the matching pane so the app appears in its list.
         switch kind {
-        case .accessibility: registerAccessibility()
-        case .screenRecording: _ = CGRequestScreenCaptureAccess()
+        case .accessibility:
+            if !Permissions.isTrusted { registerAccessibility() }
+        case .screenRecording:
+            guard #available(macOS 14, *) else { return }
+            guard !CGPreflightScreenCaptureAccess(), !CGRequestScreenCaptureAccess() else { close(); return }
         }
-        let pane = kind == .accessibility ? "Privacy_Accessibility" : "Privacy_ScreenCapture"
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") {
-            NSWorkspace.shared.open(url)
+        Self.openPane(kind)
+        if kind == .accessibility && Permissions.isTrusted {
+            close()
+        } else {
+            show(kind)
         }
-        show(kind)
     }
 
-    private func show(_ kind: Kind) {
+    private func show(_ kind: Kind, targets: [String] = []) {
         close()
+        requestedIDs = targets
         self.kind = kind
         granted = false
-        let size = NSSize(width: 390, height: 154)
+        let size = PermissionPanelView.size
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         let area = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 900, height: 600)
         let rect = NSRect(x: area.midX - size.width / 2, y: area.minY + 58, width: size.width, height: size.height)
@@ -64,7 +179,12 @@ final class PermissionHelper {
 
     private func poll() {
         guard panel?.isVisible == true, !granted else { return }
-        let allowed = kind == .accessibility ? AXIsProcessTrusted() : CGPreflightScreenCaptureAccess()
+        let allowed: Bool
+        if kind == .accessibility && PermissionCopy.modern {
+            allowed = !requestedIDs.isEmpty && requestedIDs.allSatisfy { TunlukControlScope($0) == 1 }
+        } else {
+            allowed = kind == .accessibility ? Permissions.isTrusted : CGPreflightScreenCaptureAccess()
+        }
         guard allowed else { return }
         granted = true
         timer?.invalidate()
@@ -86,6 +206,7 @@ final class PermissionHelper {
         closeTask = nil
         panel?.close()
         panel = nil
+        requestedIDs = []
     }
 
     private func restart() {
@@ -107,7 +228,7 @@ final class PermissionHelper {
         try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
         for (kind, name) in [(Kind.accessibility, "accessibility"), (.screenRecording, "screenrecording")] {
             let view = NSHostingView(rootView: PermissionPanelView(kind: kind, granted: false, close: {}, restart: {}).preferredColorScheme(.dark))
-            view.frame = NSRect(x: 0, y: 0, width: 390, height: 154)
+            view.frame = NSRect(origin: .zero, size: PermissionPanelView.size)
             view.layoutSubtreeIfNeeded()
             guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
             view.cacheDisplay(in: view.bounds, to: bitmap)
@@ -119,17 +240,46 @@ final class PermissionHelper {
 }
 
 private struct PermissionPanelView: View {
+    static let size = NSSize(width: 448, height: 188)
     let kind: PermissionHelper.Kind
     let granted: Bool
     let close: () -> Void
     let restart: () -> Void
 
+    private var heading: String {
+        if granted {
+            if kind == .accessibility && Permissions.scopeUnavailable { return PermissionCopy.scopeWarning }
+            if kind == .accessibility && Permissions.isLimited { return PermissionCopy.limited }
+            return L("Permission granted ✓", "İzin verildi ✓")
+        }
+        if PermissionCopy.modern {
+            return kind == .accessibility ? PermissionCopy.controlTitle : PermissionCopy.screenTitle
+        }
+        return L("Drag Tunluk into the list", "Tunluk’u listeye sürükle")
+    }
+
+    private var instructions: String {
+        if kind == .screenRecording {
+            if PermissionCopy.modern || granted { return PermissionCopy.screenHelp }
+            return L("Drop it in the Screen Recording list, then turn it on.", "Ekran Kaydı listesine bırak, sonra anahtarı aç.")
+        }
+        if PermissionCopy.modern {
+            if granted { return PermissionCopy.limited }
+            return L("No prompt? In Privacy & Security, review Tunluk and allow only selected apps.",
+                     "İstek görünmüyorsa Gizlilik ve Güvenlik’te Tunluk’u bul ve yalnızca seçtiğin uygulamalara izin ver.",
+                     "没有提示？请在“隐私与安全性”中检查 Tunluk，仅允许所选 App。")
+        }
+        return L("Drop it in the Accessibility list, then turn it on.", "Erişilebilirlik listesine bırak, sonra anahtarı aç.")
+    }
+
     var body: some View {
         HStack(alignment: .center, spacing: 14) {
             ZStack(alignment: .bottomTrailing) {
-                DraggableAppIcon()
-                    .frame(width: 72, height: 72)
-                if !granted {
+                if PermissionCopy.modern || granted {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: Bundle.main.bundleURL.path))
+                        .resizable().frame(width: 56, height: 56)
+                } else {
+                    DraggableAppIcon().frame(width: 72, height: 72)
                     Image(systemName: "arrow.up.right")
                         .font(BrandFont.text(13, .bold))
                         .foregroundStyle(.white)
@@ -140,14 +290,16 @@ private struct PermissionPanelView: View {
                 }
             }
             VStack(alignment: .leading, spacing: 7) {
-                Text(granted ? L("Permission granted ✓", "İzin verildi ✓") : L("Drag Tunluk into the list", "Tunluk’u listeye sürükle"))
+                Text(heading).fixedSize(horizontal: false, vertical: true)
                     .font(BrandFont.text(15, .semibold))
                     .foregroundColor(.white)
-                Text(kind == .accessibility ? L("Drop it in the Accessibility list, then turn it on.", "Erişilebilirlik listesine bırak, sonra anahtarı aç.") :
-                     L("Drop it in the Screen Recording list, then turn it on.", "Ekran Kaydı listesine bırak, sonra anahtarı aç."))
+                Text(instructions)
                     .font(BrandFont.text(12))
                     .foregroundColor(.white.opacity(0.76))
                     .fixedSize(horizontal: false, vertical: true)
+                if kind == .accessibility && PermissionCopy.modern && !granted {
+                    Button(PermissionCopy.settings, action: PermissionHelper.openControlSettings)
+                }
                 if kind == .screenRecording {
                     Button(granted ? L("Restart", "Yeniden başlat") : L("I granted permission. Restart", "İzni verdim, yeniden başlat"), action: restart)
                         .buttonStyle(.plain)
@@ -162,7 +314,8 @@ private struct PermissionPanelView: View {
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 18)
-        .frame(width: 390, height: 154)
+        .padding(.trailing, 16)
+        .frame(width: Self.size.width, height: Self.size.height)
         .background {
             RoundedRectangle(cornerRadius: 18)
                 .fill(.ultraThinMaterial)

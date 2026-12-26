@@ -370,7 +370,7 @@ final class DragController {
     }
 
     private func beginDragging(currentFrame: CGRect, cursor: CGPoint, time: TimeInterval, atRelease: Bool = false) {
-        if isExcluded(pid: pid) {
+        if isExcluded(pid: pid) || !Permissions.canControl(pid: pid) {
             machine.notAWindowDrag()
             return
         }
@@ -650,7 +650,7 @@ final class DragController {
 
     private func commit(zone: SnapZone, display: DisplayInfo, target explicitTarget: CGRect?,
                         bar: (unit: CGRect, layout: Int)?) {
-        guard let id = windowID else { return }
+        guard let id = windowID, Permissions.canControl(pid: pid) else { return }
         let target = explicitTarget ?? targetFrame(zone, on: display)
         let ownerPID = Int32(pid)
         let serverFrame = WindowServer.info(id)?.bounds ?? target
@@ -694,6 +694,8 @@ final class DragController {
                                      attempt: attempt + 1, completion: completion)
             }
         }
+        // Access may have changed since the picker opened. Never unhide a denied app.
+        guard Permissions.canControl(pid: item.pid) else { completion(false); return }
         if attempt == 0, item.hidden { NSRunningApplication(processIdentifier: item.pid)?.unhide() }
         let point = CGPoint(x: item.frame.midX, y: item.frame.midY)
         guard let element = item.element ?? AXWindow.find(pid: item.pid, at: point, matching: item.frame)?.element else { retry(); return }
