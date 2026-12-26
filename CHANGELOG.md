@@ -1,7 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.7.12 — Permissions on macOS 27.3
 
+- Accessibility permission works on macOS 27.3: Tunluk asks for it the classic way (all apps), and dragging, keyboard tiling and middle-button scrolling start as soon as it is granted, without a restart.
+- The permission guide also says you can press + and pick Tunluk in Applications.
+- Apps Tunluk is not allowed to control no longer show a placement preview or catch the middle button.
+- If only some apps are allowed, Settings and onboarding show a button to change it.
+- The window switcher asks for Screen Recording (for thumbnails) only when you turn previews on.
 - Middle-button scrolling stays off over PDFs open in Brave, whose PDF viewer has its own scrolling and zoom.
 
 ## 0.7.11 — Cleaner snap assist
