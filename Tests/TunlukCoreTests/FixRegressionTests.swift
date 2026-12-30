@@ -58,15 +58,6 @@ final class FixRegressionTests: XCTestCase {
         XCTAssertNotNil(store.takeIfStillSnapped(windowID: 42, currentFrame: snapped, ownerPID: 7))
     }
 
-    func testCleanupPathsNeverEnterTheCommandText() {
-        let nasty = "/tmp/x/Prefs/it's a \"test\"; rm -rf ~.plist"
-        let args = UninstallPlan.cleanupArguments(files: [nasty, "/b.plist"])
-        XCTAssertEqual(args[0], "-c")
-        XCTAssertFalse(args[1].contains("Library"))
-        XCTAssertFalse(args[1].contains("rm -rf ~"))
-        XCTAssertEqual(Array(args.dropFirst(3)), [nasty, "/b.plist"])
-    }
-
     func testEveryDragMovesTheScrollOnSomeAxis() {
         // A press that counts as a drag must never end up with zero speed (it would lose the click).
         for dx in stride(from: -12, through: 12, by: 1) {

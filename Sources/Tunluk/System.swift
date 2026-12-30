@@ -69,31 +69,44 @@ enum SystemWindowAppearance {
     /// macOS value before Tunluk's first write: "on", "off" or "absent".
     private static let originalMargins = "originalTiledMargins"
 
-    /// On this macOS a missing key means no margins, while System Settings shows margins on by default.
-    /// So "default" is never a deleted key: it is the value found before Tunluk changed it, or margins on.
-    static var defaultTiledMargins: Bool {
-        switch UserDefaults.standard.string(forKey: originalMargins) {
-        case "off": return false
-        default: return true
+    static var uninstalling = false
+
+    static func canRestore(_ id: SystemSettingID) -> Bool {
+        !uninstalling && SystemSettingRestore.candidate(id, store: Store()) != nil
+    }
+
+    static func name(_ id: SystemSettingID) -> String {
+        id == .tiledMargins ? L("Tiled window margins", "Döşenmiş pencere boşlukları")
+            : L("Window corner radius", "Pencere köşe yarıçapı")
+    }
+
+    private static func describe(_ value: SettingValue?) -> String {
+        switch value {
+        case nil: return L("Key absent", "Anahtar yok")
+        case .bool(let on)?: return on ? L("On", "Açık") : L("Off", "Kapalı")
+        case .number(let n)?: return String(n)
         }
     }
 
-    /// Reverts only values Tunluk wrote and the user has not changed since. Failures are returned (and logged)
-    /// with a manual Terminal command; uninstall wipes the app's defaults afterwards, so there is no later retry.
-    ///
-    /// Observed on a real Mac (owner-verified, not re-run by us): deleting EnableTiledWindowMargins does NOT
-    /// bring the window margins back, writing an explicit `true` does. So when the margins key was absent
-    /// before Tunluk, uninstall writes `true`. The corner radius key is still deleted when it was absent.
-    static func restoreOnUninstall() -> [(id: SystemSettingID, outcome: SettingRestoreOutcome)] {
-        let results = SystemSettingRestore.restoreAll(store: Store())
-        for r in results {
-            switch r.outcome {
-            case .failed, .leftUserChanged, .leftUnverifiable, .restoredLegacy:
-                NSLog("Tunluk uninstall: %@ -> %@", r.id.rawValue, String(describing: r.outcome))
-            default: break
+    @MainActor
+    static func restore(_ ids: [SystemSettingID]) -> [(id: SystemSettingID, outcome: SettingRestoreOutcome)] {
+        ids.map { id in
+            let outcome = SystemSettingRestore.restore(id, store: Store()) { review in
+                let alert = NSAlert()
+                alert.messageText = name(id)
+                alert.informativeText = L("Tunluk could not verify its previous change. Current value: \(describe(review.current)). Restore to \(describe(review.target))?",
+                                          "Tunluk önceki değişikliği doğrulayamadı. Şu anki değer: \(describe(review.current)). Geri yüklenecek değer: \(describe(review.target)).")
+                alert.addButton(withTitle: L("Keep current", "Mevcut değeri koru"))
+                alert.addButton(withTitle: L("Restore", "Geri yükle"))
+                switch alert.runModal() {
+                case .alertFirstButtonReturn: return false
+                case .alertSecondButtonReturn: return true
+                default: return nil
+                }
             }
+            if outcome == .leftUserChanged, Store().record(id) != nil { return (id, .leftUnverifiable) }
+            return (id, outcome)
         }
-        return results
     }
 
     /// UserDefaults-backed record: "wrote…" flag, "original…" and "written…" texts (absent key = unknown).
@@ -123,15 +136,18 @@ enum SystemWindowAppearance {
             let k = keys(id), d = UserDefaults.standard
             guard d.bool(forKey: k.wrote) else { return nil }
             return SettingRecord(originalText: d.string(forKey: k.original), writtenText: d.string(forKey: k.written),
-                                 acceptedWrittenText: d.string(forKey: k.accepted) ?? d.string(forKey: k.oldPrevious))
+                                 acceptedWrittenText: d.string(forKey: k.accepted) ?? d.string(forKey: k.oldPrevious),
+                                 verified: d.bool(forKey: k.wrote + "Verified"))
         }
         func setRecord(_ id: SystemSettingID, _ record: SettingRecord?) {
             let k = keys(id), d = UserDefaults.standard
+            d.removeObject(forKey: k.wrote + "Verified")
             d.set(record != nil, forKey: k.wrote)
             // Unknown fields and a removed record must not leave stale texts behind.
             if let t = record?.originalText { d.set(t, forKey: k.original) } else { d.removeObject(forKey: k.original) }
             if let t = record?.writtenText { d.set(t, forKey: k.written) } else { d.removeObject(forKey: k.written) }
             if let t = record?.acceptedWrittenText { d.set(t, forKey: k.accepted) } else { d.removeObject(forKey: k.accepted) }
+            if record?.verified == true { d.set(true, forKey: k.wrote + "Verified") }
             d.removeObject(forKey: k.oldPrevious)   // dev-build key, superseded by `accepted`
         }
     }
@@ -145,11 +161,6 @@ enum SystemWindowAppearance {
         guard let value = CFPreferencesCopyValue(radiusKey, kCFPreferencesAnyApplication,
                                                 kCFPreferencesCurrentUser, kCFPreferencesAnyHost) as? NSNumber else { return nil }
         return value.doubleValue
-    }
-
-    /// Puts the default back. The record stays (original kept), so uninstall can still restore the pre-Tunluk value.
-    static func resetTiledMargins() throws {
-        try setTiledMargins(defaultTiledMargins)
     }
 
     static func setTiledMargins(_ value: Bool?) throws {
@@ -167,12 +178,21 @@ enum SystemWindowAppearance {
     /// something, and nothing may go untracked.
     private static func track(_ id: SystemSettingID, written: SettingValue?, write: () throws -> Void) throws {
         let store = Store()
+        guard !uninstalling else { throw AppearancePreferenceError.writeFailed }
         let previous = store.record(id)
-        let attempted = SettingRecord.next(existing: previous, before: store.read(id), written: written)
-        store.setRecord(id, attempted)
-        do { try write() } catch {
+        let before = store.read(id)
+        guard before != written else { return }
+        let attempted = SettingRecord.next(existing: previous, before: before, written: written)
+        var pending = attempted
+        pending.verified = false
+        store.setRecord(id, pending)
+        do {
+            try write()
+            store.setRecord(id, attempted.afterVerifiedWrite(id, previous: previous, before: before))
+        } catch {
             // The key may or may not have changed: re-read it and keep the record that matches reality.
-            store.setRecord(id, SettingRecord.afterFailedWrite(previous: previous, attempted: attempted, current: store.read(id)))
+            let unchanged = previous.flatMap { $0.written == before ? $0 : nil }
+            store.setRecord(id, SettingRecord.afterFailedWrite(previous: unchanged, attempted: attempted, current: store.read(id)))
             throw error
         }
     }

@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.8.0 (build 60) — Unreleased local candidate
+
+- Size the switcher before presentation and reuse the current search results during selection.
+- Read each app icon once per scan and skip redundant thumbnail lookups.
+- Stop superseded preview requests, release expired capture metadata and monitor permission loss while collecting windows.
+- Physical frame pacing and leak attribution remain under investigation.
+
+## 0.8.0 (build 59) — Unreleased local candidate
+
+- Window lookups and switcher scans stop issuing requests after their time budgets. A late macOS reply can still delay completion.
+- Each thumbnail cache evicts the oldest entries to stay within 48 MiB of estimated image storage. This excludes temporary captures, the selected overlay and other app memory.
+- The switcher settings identify failed shortcut registrations and offer a retry. A working direction remains available.
+
+### Built-in display — local measurement
+
+One Command+Tab trial on the built-in display yielded 650 matched frames. The p99 interval between consecutive frame lifetime endpoints was 16.67 ms. Instruments flagged five hitches, four within the first second. The slowest interval was 100 ms. This is a single run under profiling and disk pressure.
+
+### 165 Hz hardware validation — pending
+
+A 165 Hz external display was detected during the build 58 baseline. That observation does not establish frame pacing. Before claiming 165 Hz support, measure delivered scroll frames, stalls and direction changes on physical hardware with this candidate. Keep synthetic input results separate.
+
 ## 0.7.12 — Permissions on macOS 27.3
 
 - Accessibility permission works on macOS 27.3: Tunluk asks for it the classic way (all apps), and dragging, keyboard tiling and middle-button scrolling start as soon as it is granted, without a restart.

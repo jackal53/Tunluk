@@ -50,6 +50,11 @@ final class PermissionHelper {
     enum Kind { case accessibility, screenRecording }
     static let shared = PermissionHelper()
 
+    private var onboardingGuide = false
+    func dismissOnboardingGuide() {
+        if onboardingGuide { close() }
+    }
+
     private var panel: NSPanel?
     private var timer: Timer?
     private var kind: Kind = .accessibility
@@ -72,7 +77,7 @@ final class PermissionHelper {
         }
     }
 
-    private func chooseApplications() {
+    private func chooseApplications(fromOnboarding: Bool) {
         guard !selecting else { return }
         selecting = true
         defer { selecting = false }
@@ -119,7 +124,7 @@ final class PermissionHelper {
         }
         let result = TunlukRequestControl(ids as CFArray)
         if result == 1 && ids.allSatisfy({ TunlukControlScope($0) == 1 }) { return }
-        show(.accessibility, targets: ids)
+        show(.accessibility, targets: ids, fromOnboarding: fromOnboarding)
     }
 
     func registerAccessibility() {
@@ -128,8 +133,8 @@ final class PermissionHelper {
         _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
     }
 
-    func request(_ kind: Kind) {
-        if kind == .accessibility && PermissionCopy.modern { chooseApplications(); return }
+    func request(_ kind: Kind, fromOnboarding: Bool = false) {
+        if kind == .accessibility && PermissionCopy.modern { chooseApplications(fromOnboarding: fromOnboarding); return }
         // Register with TCC before opening the matching pane so the app appears in its list.
         switch kind {
         case .accessibility:
@@ -142,19 +147,20 @@ final class PermissionHelper {
         if kind == .accessibility && Permissions.isTrusted {
             close()
         } else {
-            show(kind)
+            show(kind, fromOnboarding: fromOnboarding)
         }
     }
 
-    private func show(_ kind: Kind, targets: [String] = []) {
+    private func show(_ kind: Kind, targets: [String] = [], fromOnboarding: Bool = false) {
         close()
+        onboardingGuide = fromOnboarding
         requestedIDs = targets
         self.kind = kind
         granted = false
         let size = PermissionPanelView.size
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         let area = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 900, height: 600)
-        let rect = NSRect(x: area.midX - size.width / 2, y: area.minY + 58, width: size.width, height: size.height)
+        let rect = NSRect(x: area.midX - size.width / 2, y: fromOnboarding ? area.maxY - size.height - 12 : area.minY + 58, width: size.width, height: size.height)
         let panel = NSPanel(contentRect: rect, styleMask: [.nonactivatingPanel, .borderless],
                             backing: .buffered, defer: false)
         panel.level = .floating
@@ -206,6 +212,7 @@ final class PermissionHelper {
         closeTask = nil
         panel?.close()
         panel = nil
+        onboardingGuide = false
         requestedIDs = []
     }
 

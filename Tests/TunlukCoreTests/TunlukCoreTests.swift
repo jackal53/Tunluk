@@ -3,6 +3,14 @@ import CoreGraphics
 @testable import TunlukCore
 
 final class WindowSwitchLogicTests: XCTestCase {
+    func testBatchSearchPreservesOrderingAndLocale() {
+        let entries = [("IŞIK", "Çizim"), ("İş", "Notlar"), ("İş", "窗口")]
+        for (query, result) in [("  ısık  ", [0]), ("iş", [1, 2]), ("窗口", [2]),
+                                ("  ", [0, 1, 2]), ("çizim", [0]), ("absent", [])] {
+            XCTAssertEqual(WindowSwitchLogic.filteredIndices(entries, query: query), result)
+        }
+    }
+
     func testOtherSpaceCandidateRule() {
         func ok(layer: Int = 0, on: Bool = false, title: String = "Doc", w: Double = 800, h: Double = 600,
                 a: Double = 1, hidden: Bool = false) -> Bool {

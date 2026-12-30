@@ -95,6 +95,7 @@ final class AppLayerFakeTests: XCTestCase {
         var completed = false
         XCTAssertTrue(flow.run(bundleIDs: ["example"], runner: runner, trash: trash, cleanup: { cleaned = true }) {
             XCTAssertEqual($0.resets, runner.outcomes)
+            XCTAssertEqual($0.failedServices, [.accessibility, .screenCapture, .listenEvent])
             XCTAssertNil($0.trashError)
             XCTAssertTrue($0.cleanupRequested)
             completed = true
@@ -108,6 +109,31 @@ final class AppLayerFakeTests: XCTestCase {
         trash.finish?(nil)
         XCTAssertTrue(cleaned)
         XCTAssertTrue(completed)
+    }
+
+    func testCancelledPreparationHasNoRemovalSideEffectsAndAllowsRetry() {
+        let flow = UninstallFlow(), runner = Runner(), trash = Trash()
+        XCTAssertFalse(flow.run(bundleIDs: ["example"], runner: runner, trash: trash,
+                                prepare: { false }, cleanup: { XCTFail("unexpected cleanup") }) { _ in
+            XCTFail("unexpected completion")
+        })
+        XCTAssertTrue(runner.calls.isEmpty)
+        XCTAssertNil(trash.finish)
+        XCTAssertTrue(flow.run(bundleIDs: ["example"], runner: runner, trash: trash,
+                               prepare: { true }, cleanup: {}) { _ in })
+        XCTAssertEqual(runner.calls.count, 4)
+        trash.finish?(nil)
+    }
+
+    func testCleanupRunsOnlyOnceAfterTrashSuccess() {
+        let trash = Trash()
+        var events: [String] = []
+        UninstallFlow().run(bundleIDs: ["example"], runner: Runner(), trash: trash,
+                            cleanup: { events.append("cleanup") }) { _ in events.append("completed") }
+        XCTAssertTrue(events.isEmpty)
+        trash.finish?(nil)
+        trash.finish?(nil)
+        XCTAssertEqual(events, ["cleanup", "completed"])
     }
 
     func testTrashFailure() {

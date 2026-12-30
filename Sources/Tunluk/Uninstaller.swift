@@ -2,8 +2,6 @@ import AppKit
 import ServiceManagement
 import TunlukCore
 
-/// L("Uninstall Tunluk", "Tunluk'u kaldır"): removes the app and everything it left on this Mac, after confirmation.
-/// Files go to the Trash (recoverable), never deleted outright.
 @MainActor
 enum Uninstaller {
     static let bundleIDs = ["com.jk.tunluk"]
@@ -26,15 +24,10 @@ enum Uninstaller {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = L("Completely uninstall Tunluk?", "Tunluk tamamen kaldırılsın mı?")
-        alert.informativeText = L("Tunluk will remove the app, your settings and cache, its login item, and Accessibility and Screen Recording permissions. Files can be recovered until you empty the Trash. Tunluk will then quit.", """
-        Şunlar kaldırılacak:
-        • Uygulamanın kendisi
-        • Tüm ayarların ve önbellek dosyaları
-        • Girişte açılma kaydı
-        • Erişilebilirlik ve Ekran Kaydı izinleri
-
-        Dosyalar Çöp Sepeti'ne taşınır; Çöp'ü boşaltana kadar geri alınabilir. Tunluk ardından kapanır.
-        """)
+        alert.informativeText = L(
+            "Tunluk will try to move the app and its support files to the Trash, remove its login item and reset Accessibility, Screen Recording, Input Monitoring and event posting permissions. After a successful move, settings will be erased. Only files moved to the Trash can be restored before it is emptied. Tunluk will then quit.",
+            "Tunluk uygulamayı ve destek dosyalarını Çöp Sepeti’ne taşımayı, giriş öğesini kaldırmayı ve Erişilebilirlik, Ekran Kaydı, Giriş İzleme ve olay gönderme izinlerini sıfırlamayı deneyecek. Taşıma başarılı olursa ayarlar silinecek. Yalnızca Çöp Sepeti’ne taşınan dosyalar sepet boşaltılana kadar geri alınabilir. Ardından Tunluk kapanacak.",
+            "Tunluk 将尝试把应用及其支持文件移到废纸篓，移除登录项，并重置辅助功能、屏幕录制、输入监控和发送事件权限。移动成功后将清除设置。清倒废纸篓前只能恢复已移入的文件。随后 Tunluk 将退出。")
         alert.addButton(withTitle: L("Uninstall", "Kaldır")).hasDestructiveAction = true
         alert.addButton(withTitle: L("Cancel", "Vazgeç"))
         NSApp.activate(ignoringOtherApps: true)
@@ -44,34 +37,84 @@ enum Uninstaller {
 
     private static let flow = UninstallFlow()
 
-    static func run() {
-        // Written in `prepare` and read in the completion; both run on the main thread, prepare first
-        // (flow.run calls prepare synchronously, before any worker/trash step is scheduled).
-        var settingFailures: [String] = []
-        flow.run(bundleIDs: bundleIDs, runner: ResetRunner(), trash: AppTrash(),
-                 worker: .global(qos: .userInitiated), prepare: {
-            settingFailures = SystemWindowAppearance.restoreOnUninstall().compactMap { r in
-                if case .failed(let why, let command) = r.outcome {
-                    let name = r.id == .tiledMargins
-                        ? L("Tiled window margins", "Döşenmiş pencere boşlukları")
-                        : L("Window corner radius", "Pencere köşe yarıçapı")
-                    return "\(name): \(why)\n  Terminal: \(command)"
+    private static func prepareRemoval() -> Bool {
+        while true {
+            let results = SystemWindowAppearance.restore(SystemSettingID.allCases)
+            let failures = results.compactMap { entry -> (message: String, command: String?)? in
+                if entry.outcome == .leftUnverifiable {
+                    return (SystemWindowAppearance.name(entry.id) + " — " +
+                            L("Recovery could not be verified. The current value was kept.",
+                              "Geri yükleme doğrulanamadı. Mevcut değer korundu."), nil)
                 }
-                return nil
+                guard case .failed(let why, let command) = entry.outcome else { return nil }
+                return ("\(SystemWindowAppearance.name(entry.id)): \(why)\n\(command)", command)
+            }
+            if failures.isEmpty { return true }
+            let commands = failures.compactMap { $0.command }
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = L("Some macOS settings couldn’t be restored", "Bazı macOS ayarları geri yüklenemedi")
+            alert.informativeText = failures.map { $0.message }.joined(separator: "\n\n")
+                + L("\n\nUninstalling anyway will discard the recovery records.",
+                    "\n\nYine de kaldırırsan geri yükleme kayıtları silinecek.")
+            alert.addButton(withTitle: L("Retry", "Yeniden dene"))
+            alert.addButton(withTitle: L("Copy commands", "Komutları kopyala")).isEnabled = !commands.isEmpty
+            alert.addButton(withTitle: L("Cancel", "Vazgeç")).keyEquivalent = "\u{1b}"
+            alert.addButton(withTitle: L("Uninstall anyway", "Yine de kaldır")).hasDestructiveAction = true
+            while true {
+                let response = alert.runModal()
+                if response == .alertFirstButtonReturn { break }
+                if response == .alertSecondButtonReturn {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(commands.joined(separator: "\n"), forType: .string)
+                    continue
+                }
+                return response.rawValue == NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + 3
+            }
+        }
+    }
+
+    static func run() {
+        guard let target = eligibleTarget() else {
+            let alert = NSAlert()
+            alert.messageText = L("Cannot uninstall this copy", "Bu kopya kaldırılamıyor", "无法卸载此副本")
+            alert.informativeText = L("Open the original Tunluk app on your startup disk and try again.",
+                                      "Başlangıç diskinizdeki özgün Tunluk uygulamasını açıp tekrar deneyin.",
+                                      "请打开启动磁盘上的原始 Tunluk 应用并重试。")
+            alert.runModal()
+            return
+        }
+        // Resolve strings before removing the language preference.
+        let warning = L("Uninstall issues", "Kaldırma sırasında sorun oluştu", "卸载时遇到问题")
+        let resetWarning = L("Could not confirm permission resets. Check System Settings → Privacy & Security.",
+                             "İzinlerin sıfırlandığı doğrulanamadı. Sistem Ayarları → Gizlilik ve Güvenlik bölümünü kontrol edin.",
+                             "无法确认权限是否已重置。请检查系统设置 → 隐私与安全性。")
+        let names: [ResetService: String] = [
+            .accessibility: L("Accessibility", "Erişilebilirlik", "辅助功能"),
+            .screenCapture: L("Screen Recording", "Ekran Kaydı", "屏幕录制"),
+            .listenEvent: L("Input Monitoring", "Giriş İzleme", "输入监控"),
+            .postEvent: L("Event posting", "Olay gönderme", "发送事件")
+        ]
+        flow.run(bundleIDs: bundleIDs, runner: ResetRunner(), trash: AppTrash(target: target),
+                 worker: .global(qos: .userInitiated), prepare: {
+            SystemWindowAppearance.uninstalling = true
+            guard prepareRemoval() else {
+                SystemWindowAppearance.uninstalling = false
+                return false
             }
             try? SMAppService.mainApp.unregister()
-        }, cleanup: scheduleCleanup) { result in
-            if !settingFailures.isEmpty {
-                let a = NSAlert()
-                a.messageText = L("Some macOS settings couldn’t be restored", "Bazı macOS ayarları geri yüklenemedi")
-                a.informativeText = L("Restore these by hand in Terminal:\n", "Bunları Terminal'de elle geri yükleyin:\n")
-                    + settingFailures.joined(separator: "\n")
-                a.runModal()
-            }
+            return true
+        }, cleanup: clearPreferences) { result in
+            var issues: [String] = []
             if let error = result.trashError {
+                issues.append(L("Some files couldn’t be moved", "Bazı dosyalar taşınamadı", "部分文件无法移动") + "\n" + error.localizedDescription)
+            }
+            let failed = result.failedServices.map { names[$0] ?? $0.rawValue }
+            if !failed.isEmpty { issues.append(resetWarning + "\n" + failed.joined(separator: ", ")) }
+            if !issues.isEmpty {
                 let a = NSAlert()
-                a.messageText = L("Some files couldn’t be moved", "Bazı dosyalar taşınamadı")
-                a.informativeText = error.localizedDescription
+                a.messageText = warning
+                a.informativeText = issues.joined(separator: "\n\n")
                 a.runModal()
             }
             NSApp.terminate(nil)
@@ -106,30 +149,57 @@ enum Uninstaller {
         }
     }
 
+    private struct Target: Equatable {
+        let url: URL
+        let device: UInt64
+        let inode: UInt64
+    }
+
+    private static func eligibleTarget() -> Target? {
+        let app = Bundle.main.bundleURL.standardizedFileURL
+        guard app.pathExtension == "app", Bundle.main.bundleIdentifier == bundleIDs.first,
+              !app.path.hasPrefix("/Volumes/"),
+              !app.resolvingSymlinksInPath().path.hasPrefix("/Volumes/"),
+              let attrs = try? FileManager.default.attributesOfItem(atPath: app.path),
+              attrs[.type] as? FileAttributeType == .typeDirectory,
+              let device = attrs[.systemNumber] as? NSNumber,
+              let inode = attrs[.systemFileNumber] as? NSNumber,
+              let info = FileManager.default.contents(atPath: app.appendingPathComponent("Contents/Info.plist").path),
+              let metadata = try? PropertyListSerialization.propertyList(from: info, format: nil) as? [String: Any],
+              metadata["CFBundleIdentifier"] as? String == bundleIDs.first else { return nil }
+        return Target(url: app, device: device.uint64Value, inode: inode.uint64Value)
+    }
+
     private struct AppTrash: TrashMoving {
+        let target: Target
+
         func moveToTrash(completion: @escaping (Error?) -> Void) {
             MainActor.assumeIsolated {
-                for id in bundleIDs { UserDefaults.standard.removePersistentDomain(forName: id) }
-                UserDefaults.standard.synchronize()
-                var items = leftovers()
-                let app = Bundle.main.bundleURL
-                // Only our own app, and never from a disk image (read-only, not ours to remove).
-                if app.pathExtension == "app", Bundle.main.bundleIdentifier == bundleIDs.first,
-                   !app.path.hasPrefix("/Volumes/") { items.append(app) }
-                NSWorkspace.shared.recycle(items) { _, error in completion(error) }
+                let failure = NSError(domain: "Tunluk.Uninstall", code: 1, userInfo: [
+                    NSLocalizedDescriptionKey: L("Could not verify the move to Trash. Settings were kept.",
+                                                "Çöp Sepeti’ne taşıma doğrulanamadı. Ayarlar korundu.",
+                                                "无法确认应用已移到废纸篓。已保留设置。")
+                ])
+                guard eligibleTarget() == target else { completion(failure); return }
+                // Keep the recovery plist in place even if recycle only partially succeeds.
+                let items = leftovers().filter { $0.deletingLastPathComponent().lastPathComponent != "Preferences" }
+                let app = target.url
+                NSWorkspace.shared.recycle(items + [app]) { moved, error in
+                    DispatchQueue.main.async {
+                        if let error { completion(error); return }
+                        guard moved[app] != nil, !FileManager.default.fileExists(atPath: app.path) else {
+                            completion(failure)
+                            return
+                        }
+                        completion(nil)
+                    }
+                }
             }
         }
     }
 
-    private static func scheduleCleanup() {
-        // cfprefsd writes back an empty plist after the domain is removed; delete those
-        // (empty) files once Tunluk has exited.
-        let prefs = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Preferences")
-        let files = bundleIDs.map { prefs.appendingPathComponent("\($0).plist").path }
-        let cleanup = Process()
-        cleanup.executableURL = URL(fileURLWithPath: "/bin/sh")
-        // Paths are passed as arguments, never put into the command text.
-        cleanup.arguments = UninstallPlan.cleanupArguments(files: files)
-        try? cleanup.run()
+    private static func clearPreferences() {
+        for id in bundleIDs { UserDefaults.standard.removePersistentDomain(forName: id) }
+        UserDefaults.standard.synchronize()
     }
 }

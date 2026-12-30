@@ -14,7 +14,7 @@
   <a href="https://github.com/jackal53/Tunluk/stargazers"><img src="https://img.shields.io/github/stars/jackal53/Tunluk?style=flat&color=FFD33D" alt="GitHub stars"></a>
 </p>
 
-<p align="center"><strong>Tunluk 0.7.12</strong> · macOS 13+ · Apple Silicon · <a href="LICENSE">GPLv3</a> · <a href="#installation">Installation</a></p>
+<p align="center"><strong>Tunluk 0.8.0 · Build 60 (source preview)</strong> · macOS 13+ · Apple Silicon · <a href="LICENSE">GPLv3</a> · <a href="#installation">Installation</a></p>
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/demo.gif"><source media="(prefers-color-scheme: light)" srcset="docs/images/demo-light.gif"><img src="docs/images/demo-light.gif" width="560" alt="A window snaps to the left edge, snap assist fills the other side, the Snap Bar builds a three-window layout, the middle button scrolls a page, and Command Tab switches windows"></picture></p>
 
@@ -34,7 +34,9 @@ If Tunluk saves you a few clicks, a ⭐ helps other Mac users find it.
 
 ## Installation
 
-1. [Download Tunluk for Mac](https://github.com/jackal53/Tunluk/releases/download/v0.7.12/Tunluk-0.7.12.dmg) and open the DMG.
+The download links on this page install the stable 0.7.12 release. Build 60 is a source preview.
+
+1. [Download Tunluk 0.7.12 for Mac](https://github.com/jackal53/Tunluk/releases/download/v0.7.12/Tunluk-0.7.12.dmg) and open the DMG.
 2. Drag **Tunluk** into **Applications**, then open it from there.
 3. Grant **Accessibility** access so Tunluk can move and resize windows.
 4. On macOS 14 or later, you can also allow **Screen Recording** for window previews. Without it, the switcher shows app icons instead.

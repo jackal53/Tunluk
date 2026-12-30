@@ -47,11 +47,12 @@ final class SystemSettingRestoreTests: XCTestCase {
         XCTAssertEqual(s.values[id], .bool(true))
     }
 
-    func testMarginsAbsentOriginalKeyDeletedLaterWritesTrue() {
-        let s = FakeSettingStore()   // Tunluk wrote false, then the key vanished: absent = margins off, so write true
+    func testMarginsKeyDeletedLaterIsExternalChange() {
+        let s = FakeSettingStore()
         s.records[id] = SettingRecord(original: nil, written: .bool(false))
-        XCTAssertEqual(SystemSettingRestore.restore(id, store: s), .restored)
-        XCTAssertEqual(s.values[id], .bool(true)); XCTAssertNil(s.records[id])
+        XCTAssertNil(SystemSettingRestore.candidate(id, store: s))
+        XCTAssertEqual(SystemSettingRestore.restore(id, store: s), .leftUserChanged)
+        XCTAssertNil(s.values[id])
     }
 
     func testMarginsExplicitFalseOriginalKeyDeletedLaterIsLeftAlone() {
@@ -123,22 +124,54 @@ final class SystemSettingRestoreTests: XCTestCase {
 
     // MARK: legacy 0.7.x records
 
-    func testLegacyMarginsRestoresKnownOriginalWhenDifferent() {
-        let s = FakeSettingStore(); s.values[id] = .bool(false)
-        s.records[id] = SettingRecord(originalText: "on", writtenText: nil)
-        XCTAssertEqual(SystemSettingRestore.restore(id, store: s), .restoredLegacy)
-        XCTAssertEqual(s.values[id], .bool(true)); XCTAssertNil(s.records[id])
+    func testReturningToLegacyOriginalClosesRecordAfterVerification() {
+        for original in ["on", "absent"] {
+            let s = FakeSettingStore()
+            let legacy = SettingRecord(originalText: original, writtenText: "off")
+            let attempt = SettingRecord.next(existing: legacy, before: .bool(false), written: .bool(true))
+            s.values[id] = .bool(true)
+            s.records[id] = attempt.afterVerifiedWrite(id, previous: legacy, before: .bool(false))
+            XCTAssertNil(s.records[id])
+            XCTAssertEqual(SystemSettingRestore.restore(id, store: s), .notTouchedByTunluk)
+            XCTAssertEqual(s.values[id], .bool(true))
+        }
     }
 
-    func testLegacyMarginsAbsentOriginalWritesTrue() {
-        let s = FakeSettingStore(); s.values[id] = .bool(false)
-        s.records[id] = SettingRecord(originalText: "absent", writtenText: nil)
-        XCTAssertEqual(SystemSettingRestore.restore(id, store: s), .restoredLegacy)
-        XCTAssertEqual(s.values[id], .bool(true))
-        s.values[id] = nil   // legacy is permissive: even a missing key gets the explicit true
-        s.records[id] = SettingRecord(originalText: "absent", writtenText: nil)
-        XCTAssertEqual(SystemSettingRestore.restore(id, store: s), .restoredLegacy)
-        XCTAssertEqual(s.values[id], .bool(true))
+    func testExplicitKeepIsDifferentFromUnresolvedRecovery() {
+        let s = FakeSettingStore()
+        s.records[id] = SettingRecord(originalText: "on", writtenText: "off")
+        s.values[id] = .bool(false)
+        XCTAssertEqual(SystemSettingRestore.restore(id, store: s), .leftUnverifiable)
+        XCTAssertEqual(SystemSettingRestore.restore(id, store: s) { _ in false }, .keptByRequest)
+        XCTAssertEqual(s.values[id], .bool(false))
+        XCTAssertNotNil(s.records[id])
+    }
+
+    func testLegacyMarginsRequireExplicitConfirmation() {
+        for text in ["on", "absent"] {
+            let s = FakeSettingStore()
+            s.values[id] = .bool(false)
+            s.records[id] = SettingRecord(originalText: text, writtenText: nil)
+            XCTAssertEqual(SystemSettingRestore.restore(id, store: s), .leftUnverifiable)
+            XCTAssertEqual(s.values[id], .bool(false))
+            XCTAssertEqual(SystemSettingRestore.restore(id, store: s) { review in
+                XCTAssertEqual(review.current, .bool(false))
+                XCTAssertEqual(review.target, .bool(true))
+                return true
+            }, .restoredLegacy)
+            XCTAssertEqual(s.values[id], .bool(true))
+        }
+    }
+
+    func testChangesDuringConfirmationInvalidateConsent() {
+        let s = FakeSettingStore()
+        s.values[rid] = .number(20)
+        s.records[rid] = SettingRecord(originalText: "n:7", writtenText: "n:20")
+        XCTAssertEqual(SystemSettingRestore.restore(rid, store: s) { _ in
+            s.values[rid] = .number(12)
+            return true
+        }, .leftUserChanged)
+        XCTAssertEqual(s.values[rid], .number(12))
     }
 
     func testLegacyMarginsAlreadyOriginalAndUnknownOriginal() {
@@ -150,13 +183,15 @@ final class SystemSettingRestoreTests: XCTestCase {
         XCTAssertEqual(s.values[id], .bool(true))
     }
 
-    func testLegacyRadiusDeletesKeyIfPresent() {
-        let s = FakeSettingStore(); s.values[rid] = .number(12)
+    func testLegacyRadiusWithUnknownOriginalIsNeverDeleted() {
+        let s = FakeSettingStore()
         s.records[rid] = SettingRecord(originalText: nil, writtenText: nil)
-        XCTAssertEqual(SystemSettingRestore.restore(rid, store: s), .restoredLegacy)
-        XCTAssertNil(s.values[rid]); XCTAssertNil(s.records[rid])
-        s.records[rid] = SettingRecord(originalText: nil, writtenText: nil)
-        XCTAssertEqual(SystemSettingRestore.restore(rid, store: s), .alreadyOriginal)
+        for n in [6.5, 12, 17] {
+            s.values[rid] = .number(n)
+            XCTAssertNil(SystemSettingRestore.candidate(rid, store: s))
+            XCTAssertEqual(SystemSettingRestore.restore(rid, store: s) { _ in true }, .leftUnverifiable)
+            XCTAssertEqual(s.values[rid], .number(n))
+        }
     }
 
     // MARK: failures
@@ -213,10 +248,10 @@ final class SystemSettingRestoreTests: XCTestCase {
         XCTAssertTrue(cleared.writtenKnown)
     }
 
-    func testNextOnLegacyKeepsOriginalAndLearnsWritten() {
+    func testNextOnLegacyCapturesCurrentValue() {
         let legacy = SettingRecord(originalText: "off", writtenText: nil)
         let r = SettingRecord.next(existing: legacy, before: .bool(true), written: .bool(true))
-        XCTAssertEqual(r, SettingRecord(original: .bool(false), written: .bool(true)))
+        XCTAssertEqual(r, SettingRecord(original: .bool(true), written: .bool(true)))
     }
 
     func testEncodeDecodeRoundTripAndLegacyDecode() {
@@ -241,85 +276,57 @@ final class SystemSettingRestoreTests: XCTestCase {
         XCTAssertEqual(SettingRecord.afterFailedWrite(previous: prev, attempted: attempted, current: .bool(true)), prev)
     }
 
-    func testFailedWriteThatTookEffectKeepsNewRecord() {
-        let prev = SettingRecord(original: .number(8), written: .number(20))
-        let attempted = SettingRecord.next(existing: prev, before: .number(20), written: .number(25))
-        XCTAssertEqual(SettingRecord.afterFailedWrite(previous: prev, attempted: attempted, current: .number(25)), attempted)
-    }
-
-    func testFailedWriteWithUnknownStateAcceptsBothAndRestoreTouchesIt() {
-        let prev = SettingRecord(original: .number(8), written: .number(20))
-        let attempted = SettingRecord.next(existing: prev, before: .number(20), written: .number(25))
-        let kept = SettingRecord.afterFailedWrite(previous: prev, attempted: attempted, current: .number(22))
-        XCTAssertEqual(kept.acceptedWritten, [.number(20)]); XCTAssertEqual(kept.written, .number(25))
-        // Tunluk's old value is still in place: restored, not "user changed".
-        let s = FakeSettingStore(); s.values[rid] = .number(20); s.records[rid] = kept
-        XCTAssertEqual(SystemSettingRestore.restore(rid, store: s), .restored)
-        XCTAssertEqual(s.values[rid], .number(8))
-        // A truly foreign value is still left alone.
-        s.values[rid] = .number(22); s.records[rid] = kept
-        XCTAssertEqual(SystemSettingRestore.restore(rid, store: s), .leftUserChanged)
-    }
-
-    private func chainAtoFailBFailC() -> SettingRecord {
-        let a = SettingRecord.next(existing: nil, before: .number(8), written: .number(20))   // A verified
-        let b = SettingRecord.next(existing: a, before: .number(20), written: .number(25))
-        let afterB = SettingRecord.afterFailedWrite(previous: a, attempted: b, current: .number(22))   // unknown state
-        let c = SettingRecord.next(existing: afterB, before: .number(20), written: .number(30))
-        return SettingRecord.afterFailedWrite(previous: afterB, attempted: c, current: .number(20))    // key still A
-    }
-
-    func testChainedFailuresKeepEarlierValueAndRestoreIt() {
-        let rec = chainAtoFailBFailC()
-        XCTAssertEqual(rec.written, .number(30))
-        XCTAssertEqual(rec.acceptedWritten, [.number(20), .number(25)])
-        let s = FakeSettingStore(); s.values[rid] = .number(20); s.records[rid] = rec
-        XCTAssertEqual(SystemSettingRestore.restore(rid, store: s), .restored)
-        XCTAssertEqual(s.values[rid], .number(8))
-    }
-
-    func testChainedFailuresForeignValueUntouched() {
-        let s = FakeSettingStore(); s.values[rid] = .number(99); s.records[rid] = chainAtoFailBFailC()
-        XCTAssertEqual(SystemSettingRestore.restore(rid, store: s), .leftUserChanged)
-        XCTAssertEqual(s.values[rid], .number(99))
-    }
-
-    func testSuccessfulWriteClearsAcceptedSet() {
-        let rec = chainAtoFailBFailC()
-        let next = SettingRecord.next(existing: rec, before: .number(20), written: .number(12))
-        XCTAssertTrue(next.acceptedWritten.isEmpty)
-        let tookEffect = SettingRecord.afterFailedWrite(previous: rec, attempted: next, current: .number(12))
-        XCTAssertTrue(tookEffect.acceptedWritten.isEmpty)
-    }
-
-    func testAcceptedSetIsBoundedAndDeduped() {
-        var rec = SettingRecord.next(existing: nil, before: .number(1), written: .number(10))
-        for v in [11.0, 12, 13, 14, 15, 11, 16] {
-            let att = SettingRecord.next(existing: rec, before: .number(1), written: .number(v))
-            rec = SettingRecord.afterFailedWrite(previous: rec, attempted: att, current: .number(999))
+    func testFailedWriteNeverGrantsAutomaticOwnership() {
+        for current in [SettingValue.bool(false), .bool(true)] {
+            let attempted = SettingRecord.next(existing: nil, before: .bool(false), written: .bool(true))
+            let record = SettingRecord.afterFailedWrite(previous: nil, attempted: attempted, current: current)
+            XCTAssertFalse(record.verified)
+            let s = FakeSettingStore()
+            s.values[id] = .bool(true)
+            s.records[id] = record
+            XCTAssertEqual(SystemSettingRestore.restore(id, store: s), .leftUnverifiable)
+            XCTAssertEqual(s.values[id], .bool(true))
         }
-        XCTAssertLessThanOrEqual(rec.acceptedWritten.count, SettingRecord.maxAccepted)
-        XCTAssertEqual(rec.acceptedWritten.count, Set(rec.acceptedWritten.map { SettingRecord.encode($0) }).count)
-        XCTAssertFalse(rec.acceptedWritten.contains { $0 == rec.written })
     }
 
-    func testLegacyRecordStaysPermissiveAfterFailedWrite() {
-        let legacy = SettingRecord(originalText: "on", writtenText: nil)
-        let att = SettingRecord.next(existing: legacy, before: .bool(true), written: .bool(false))
-        XCTAssertEqual(SettingRecord.afterFailedWrite(previous: legacy, attempted: att, current: nil), legacy)
+    func testExternalChangeBecomesBaselineForNewWrite() {
+        let s = FakeSettingStore()
+        let old = SettingRecord(original: .number(7), written: .number(20))
+        s.records[rid] = SettingRecord.next(existing: old, before: .number(12), written: .number(24))
+        s.values[rid] = .number(24)
+        XCTAssertEqual(SystemSettingRestore.restore(rid, store: s), .restored)
+        XCTAssertEqual(s.values[rid], .number(12))
+        XCTAssertEqual(SystemSettingRestore.restore(rid, store: s), .notTouchedByTunluk)
     }
 
-    func testFailedFirstWriteKeepsAttemptedRecord() {
-        let attempted = SettingRecord.next(existing: nil, before: .bool(false), written: .bool(true))
-        XCTAssertEqual(SettingRecord.afterFailedWrite(previous: nil, attempted: attempted, current: .bool(false)), attempted)
-        let s = FakeSettingStore(); s.values[id] = .bool(false); s.records[id] = attempted
-        XCTAssertEqual(SystemSettingRestore.restore(id, store: s), .alreadyOriginal)
+    func testFailedRestoreRechecksBothValuesBeforeRetry() {
+        let s = FakeSettingStore()
+        s.failWrites = true
+        s.records[id] = SettingRecord(original: .bool(false), written: .bool(true))
+        s.values[id] = .bool(true)
+        s.records[rid] = SettingRecord(original: .number(7), written: .number(20))
+        s.values[rid] = .number(20)
+        XCTAssertEqual(SystemSettingRestore.restoreAll(store: s).filter { $0.outcome.isFailure }.count, 2)
+        XCTAssertEqual(s.records.count, 2)
+        s.values[rid] = .number(12)
+        s.failWrites = false
+        XCTAssertEqual(SystemSettingRestore.restoreAll(store: s).map { $0.outcome }, [.restored, .leftUserChanged])
+        XCTAssertEqual(s.values[rid], .number(12))
+        XCTAssertTrue(s.records.isEmpty)
+    }
+
+    func testLegacyGuessesAreNotOwnership() {
+        let s = FakeSettingStore()
+        s.records[rid] = SettingRecord(originalText: "n:7", writtenText: "n:25", acceptedWrittenText: "n:20")
+        s.values[rid] = .number(20)
+        XCTAssertEqual(SystemSettingRestore.restore(rid, store: s), .leftUserChanged)
+        XCTAssertEqual(s.values[rid], .number(20))
     }
 
     func testAcceptedWrittenTextRoundTrip() {
         let r = SettingRecord(original: nil, written: .number(25), acceptedWritten: [.number(20), nil, .bool(true)])
         XCTAssertEqual(SettingRecord(originalText: r.originalText, writtenText: r.writtenText,
-                                     acceptedWrittenText: r.acceptedWrittenText), r)
+                                     acceptedWrittenText: r.acceptedWrittenText).acceptedWritten, r.acceptedWritten)
         XCTAssertNil(SettingRecord(original: nil, written: nil).acceptedWrittenText)
     }
 }

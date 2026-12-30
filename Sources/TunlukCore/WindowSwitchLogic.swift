@@ -2,19 +2,29 @@ import Foundation
 
 /// Identifiers and ordering rules for the window switcher. No AppKit dependency.
 public enum WindowSwitchLogic {
+    private static let searchLocale = Locale(identifier: "tr_TR")
+
+    private static func normalized(_ text: String) -> String {
+        text.lowercased(with: searchLocale)
+            .folding(options: .diacriticInsensitive, locale: searchLocale)
+    }
+
+    private static func matches(title: String, appName: String, normalizedQuery: String) -> Bool {
+        normalized(title).contains(normalizedQuery) || normalized(appName).contains(normalizedQuery)
+    }
+
     public static func matches(title: String, appName: String, query: String) -> Bool {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !needle.isEmpty else { return true }
-        let locale = Locale(identifier: "tr_TR")
-        func normalized(_ text: String) -> String {
-            text.lowercased(with: locale).folding(options: .diacriticInsensitive, locale: locale)
-        }
-        let search = normalized(needle)
-        return normalized(title).contains(search) || normalized(appName).contains(search)
+        return needle.isEmpty || matches(title: title, appName: appName, normalizedQuery: normalized(needle))
     }
 
     public static func filteredIndices(_ entries: [(String, String)], query: String) -> [Int] {
-        entries.indices.filter { matches(title: entries[$0].0, appName: entries[$0].1, query: query) }
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return Array(entries.indices) }
+        let search = normalized(needle)
+        return entries.indices.filter {
+            matches(title: entries[$0].0, appName: entries[$0].1, normalizedQuery: search)
+        }
     }
 
     public static func clampedSelection(_ selected: Int, count: Int) -> Int? {

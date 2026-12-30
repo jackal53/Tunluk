@@ -19,6 +19,8 @@ final class DragController {
     private var velocity = VelocityTracker()
     private var store = RestoreStore()
     private var pendingVerifications: [CGWindowID: DispatchWorkItem] = [:]
+    private var generation = 0
+    private var spaceObserver: NSObjectProtocol?
     private var displays: [DisplayInfo] = []
     private var monitors: [Any] = []
     private var screenObserver: NSObjectProtocol?
@@ -33,7 +35,7 @@ final class DragController {
     private var ax: AXWindow?
     private var originalFrame: CGRect?
     private var current: Detection?
-    private var wasNearBottom = false
+    private var escapeMonitor: Any?
     /// When the pointer first travelled far while the window had not moved yet.
     private var travelledSince: TimeInterval?
     private var pendingDwell: Detection?
@@ -46,10 +48,9 @@ final class DragController {
     /// Other windows' frames (front-to-back), fetched once per gesture for fill-remaining.
     private var neighborFrames: [CGRect]?
 
-    /// Cursor grab offset after restore-on-drag; verified for the first few drag events.
+    /// Cursor grab offset after restore-on-drag; checked at mouse-up.
     private struct RestoreFix {
         let grab: CGPoint
-        let token: Int
         let before: CGRect      // window frame before the restore
         let cursor: CGPoint     // cursor at drag start
     }
@@ -80,9 +81,6 @@ final class DragController {
     }
     /// Restore waiting for mouse-up (deferred app, or a correction that the app overrode).
     private var dropRestore: (size: CGSize, grabRatioX: CGFloat, grabY: CGFloat)?
-    /// Record taken for a deferred restore; put back if the gesture ends without the drop restore.
-    private var dropRecord: (id: CGWindowID, record: SnapRecord)?
-    private var restoreToken = 0
 
     /// Runs only while a gesture is active; recovers from a missed mouse-up.
     private var watchdog: Timer?
@@ -113,21 +111,22 @@ final class DragController {
 
     func start() {
         guard !isRunning else { return }
-        isRunning = true
         store.load(RestorePersistence.load())
         refreshDisplays(prune: true)
         if let m = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp],
                                                      handler: { [weak self] e in self?.handle(e) }) {
             monitors.append(m)
-        }
-        if let m = NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: { [weak self] e in
-            if e.keyCode == 53 { self?.cancelGesture() }   // Esc
-        }) {
-            monitors.append(m)
+            isRunning = true
+        } else {
+            logger.error("Drag monitor registration failed")
+            return
         }
         screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in self?.refreshDisplays(prune: false) }
+        spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in self?.cancelGesture() }
         logger.info("drag monitoring started")
     }
 
@@ -139,19 +138,25 @@ final class DragController {
         monitors.removeAll()
         if let o = screenObserver { NotificationCenter.default.removeObserver(o) }
         screenObserver = nil
+        if let o = spaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(o) }
+        spaceObserver = nil
         cancelAllVerifications()
         endGesture()
         logger.info("drag monitoring stopped")
     }
 
     private func refreshDisplays(prune: Bool) {
-        assist?.dismiss()
-        displays = DisplayManager.displays()
-        stopEdgeBarrier()   // seams may have changed: fall back to the plain dwell for the rest of this drag
-        // The geometry may have changed under a running drag: drop the old target so the next event recomputes it.
-        currentTarget = nil
-        if current != nil { apply(nil) }
-        cancelAllVerifications()
+        let fresh = DisplayManager.displays()
+        guard prune || fresh != displays else { return }
+        let active = barDisplay ?? Geometry.display(at: lastPoint, in: displays)
+        displays = fresh
+        stopEdgeBarrier()
+        // Never reinterpret a stale panel click on release. Other displays may
+        // change without invalidating a drag whose geometry is still intact.
+        if resizing || (machine.isTracking && active.map { !fresh.contains($0) } == true) {
+            cancelGesture()
+        }
+        // Each delayed placement also checks its exact display before writing.
         // Display changes (sleep, unplug) can hide live windows from the list:
         // prune only at start, and never when it would drop most records.
         guard prune, let live = WindowServer.liveWindowIDs(), !live.isEmpty else { return }
@@ -159,13 +164,13 @@ final class DragController {
         var trial = store
         trial.retainOnly(live)
         guard (before - trial.count) * 2 <= before else {
-            logger.info("restore prune skipped: would drop \(before - trial.count)/\(before)")
             return
         }
         if trial.count != before { store = trial; persistStore() }
     }
 
     private func cancelAllVerifications() {
+        generation &+= 1
         pendingVerifications.values.forEach { $0.cancel() }
         pendingVerifications.removeAll()
     }
@@ -184,6 +189,7 @@ final class DragController {
         let p = cg.location
         switch e.type {
         case .leftMouseDown:
+            cancelAllVerifications()
             assist?.dismiss()
             if settings.enabled { mouseDown(cg, at: p) } else { endGesture() }
         case .leftMouseDragged: mouseDragged(at: p, time: e.timestamp)
@@ -199,7 +205,6 @@ final class DragController {
         guard id != 0 else { return }   // no full window-list query on mouse-down
         let info = WindowServer.info(id)
         guard let info, info.layer == 0, info.pid != ownPID else { return }
-        pendingVerifications.removeValue(forKey: info.id)?.cancel()
         windowID = info.id
         pid = info.pid
         initialFrame = info.bounds
@@ -229,7 +234,6 @@ final class DragController {
                 let since = travelledSince ?? time
                 travelledSince = since
                 if time - since >= 0.3 {
-                    logger.info("not a window drag: win=\(id) did not move")
                     machine.notAWindowDrag()
                 }
             }
@@ -244,7 +248,9 @@ final class DragController {
     // MARK: connected resizing (two windows side by side share a border)
 
     private func beginLinkedResize(current: CGRect, time: TimeInterval) {
-        guard settings.linkedResize, let id = windowID, !isExcluded(pid: pid) else { return }
+        guard settings.linkedResize, let id = windowID, canControl(pid),
+              WindowServer.info(id)?.pid == pid else { return }
+        displays = DisplayManager.displays()
         let others = WindowServer.onScreenNormalWindows(excludingPID: ownPID).filter { $0.id != id }
         // Only neighbours on the dragged window's display.
         let region = Geometry.display(at: CGPoint(x: initialFrame.midX, y: initialFrame.midY), in: displays)?.frame
@@ -252,9 +258,12 @@ final class DragController {
                                        region: region)
         for (index, edge) in found {
             let w = others[index]
-            guard !isExcluded(pid: w.pid) else { continue }
+            guard canControl(w.pid), others.filter({ $0.pid == w.pid && Geometry.isNear($0.bounds, w.bounds) }).count == 1,
+                  w.pid != pid || !Geometry.isNear(current, w.bounds) else { continue }
             let center = CGPoint(x: w.bounds.midX, y: w.bounds.midY)
-            guard let axw = AXWindow.find(pid: w.pid, at: center, matching: w.bounds), axw.isResizable else { continue }
+            guard let axw = AXWindow.find(pid: w.pid, at: center, matching: w.bounds),
+                  let actual = axw.frame, Geometry.isNear(actual, w.bounds),
+                  !links.contains(where: { CFEqual($0.window.element, axw.element) }), axw.isResizable else { continue }
             if !linkedPIDsWithEnhancedUI.contains(w.pid), AXWindow.disableEnhancedUI(pid: w.pid) {
                 linkedPIDsWithEnhancedUI.insert(w.pid)
             }
@@ -262,7 +271,6 @@ final class DragController {
         }
         resizing = !links.isEmpty
         if resizing {
-            logger.info("linked resize win=\(id) neighbours=\(self.links.count)")
             startWatchdog()
             syncLinkedResize(time: time, force: true)
         }
@@ -271,7 +279,10 @@ final class DragController {
     private func syncLinkedResize(time: TimeInterval, force: Bool = false) {
         guard let id = windowID, force || time - lastBoundsQuery >= 0.016 else { return }
         lastBoundsQuery = time
-        guard let a = WindowServer.info(id)?.bounds else { return }
+        guard settings.linkedResize, canControl(pid), let source = WindowServer.info(id), source.pid == pid,
+              links.allSatisfy({ canControl($0.window.pid) && WindowServer.info($0.id)?.pid == $0.window.pid })
+        else { endLinkedResize(); return }
+        let a = source.bounds
         let gap = CGFloat(settings.gap)
         links = LinkedResizeStep.apply(links) { link in
             Neighbors.linkedFrame(neighbor: link.initial, edge: link.edge,
@@ -283,11 +294,11 @@ final class DragController {
         guard resizing || !links.isEmpty else { return }
         // Keep restore-on-drag working for windows that were snapped before.
         var changed = false
-        if let id = windowID, let a = WindowServer.info(id)?.bounds {
-            changed = store.updateSnappedFrame(windowID: id, to: a) || changed
+        if let id = windowID, let source = WindowServer.info(id), source.pid == pid, canControl(pid) {
+            changed = store.updateSnappedFrame(windowID: id, to: source.bounds) || changed
         }
         for l in links {
-            if let f = l.window.frame { changed = store.updateSnappedFrame(windowID: l.id, to: f) || changed }
+            if canControl(l.window.pid), WindowServer.info(l.id)?.pid == l.window.pid, let f = l.window.frame { changed = store.updateSnappedFrame(windowID: l.id, to: f) || changed }
         }
         if changed { persistStore() }
         linkedPIDsWithEnhancedUI.forEach { AXWindow.enableEnhancedUI(pid: $0) }
@@ -385,10 +396,12 @@ final class DragController {
         if atRelease { return }
         startWatchdog()
         startEdgeBarrier()
-        ax = AXWindow.find(pid: pid, at: cursor, matching: currentFrame)
-        originalFrame = initialFrame
-
         guard let id = windowID else { return }
+        if let candidate = AXWindow.find(pid: pid, at: cursor, matching: currentFrame),
+           uniqueFrame(candidate, id: id) != nil {
+            ax = candidate
+        }
+        originalFrame = initialFrame
         // Snapped chain: keep the true original even when restore cannot run now
         // (no AX window / restore-on-drag off); never overwrite it with a snapped frame.
         if let r = store.record(for: id), r.ownerPID == nil || r.ownerPID == Int32(pid),
@@ -404,19 +417,21 @@ final class DragController {
         }
         // Keep the record when it cannot be used (no AX window / restore off).
         var record: SnapRecord?
-        if settings.restoreOnDrag, ax != nil {
-            let before = store.count
-            record = store.takeIfStillSnapped(windowID: id, currentFrame: currentFrame, ownerPID: Int32(pid))
-            if store.count != before { persistStore() }
+        if settings.restoreOnDrag, ax != nil, let existing = store.record(for: id),
+           existing.ownerPID == nil || existing.ownerPID == pid,
+           Geometry.sizeNear(existing.snappedFrame.size, currentFrame.size, tolerance: 3) {
+            record = existing
         }
 
         if let record {
             originalFrame = record.originalFrame
             if let ax {
-                logger.info("restore: record win=\(id) from=\(Double(currentFrame.width))x\(Double(currentFrame.height)) to=\(Double(record.originalFrame.width))x\(Double(record.originalFrame.height))")
                 applyRestore(ax: ax, id: id, currentFrame: currentFrame, size: record.originalFrame.size,
                              cursor: cursor, time: time)
-                if dropRestore != nil { dropRecord = (id, record) }
+                if dropRestore == nil, let measured = ax.frame, Geometry.sizeNear(measured.size, record.originalFrame.size) {
+                    store.forget(windowID: id)
+                    persistStore()
+                }
             }
             return
         }
@@ -425,18 +440,15 @@ final class DragController {
         guard settings.restoreOnDrag, let ax, ax.isResizable,
               let display = Geometry.display(at: CGPoint(x: initialFrame.midX, y: initialFrame.midY), in: displays)
                 ?? Geometry.display(at: cursor, in: displays) else {
-            logger.info("drag start win=\(id) ax=\(self.ax != nil)")
             return
         }
         let visible = display.visibleFrame
         guard SnapHeuristics.looksSnapped(initialFrame, visible: visible, gaps: [CGFloat(settings.gap), 0]),
               let size = SnapHeuristics.normalSize(current: currentFrame.size, visible: visible) else {
-            logger.info("drag start win=\(id) ax=true no-restore")
             return
         }
         let target = RestorePlacement.frame(current: currentFrame, restoreSize: size, cursor: cursor, visible: visible)
         originalFrame = target
-        logger.info("restore: fallback win=\(id) from=\(Double(currentFrame.width))x\(Double(currentFrame.height)) to=\(Double(size.width))x\(Double(size.height))")
         applyRestore(ax: ax, id: id, currentFrame: currentFrame, size: size, cursor: cursor, time: time)
     }
 
@@ -445,7 +457,6 @@ final class DragController {
         if let app = NSRunningApplication(processIdentifier: pid), defersRestore(app) {
             let ratio = currentFrame.width > 0 ? (cursor.x - currentFrame.minX) / currentFrame.width : 0.5
             dropRestore = (size, min(max(ratio, 0.05), 0.95), min(max(cursor.y - currentFrame.minY, 8), 40))
-            logger.info("restore deferred to drop win=\(id)")
             return
         }
         let visible = (Geometry.display(at: cursor, in: displays)
@@ -455,22 +466,13 @@ final class DragController {
             ax.setSize(target.size)
             ax.setPosition(target.origin)
         }
-        logger.info("restored win=\(id) to \(target.debugDescription, privacy: .private)")
-        restoreToken += 1
-        let token = restoreToken
-        restoreFix = RestoreFix(grab: CGPoint(x: cursor.x - target.minX, y: cursor.y - target.minY), token: token,
+        restoreFix = RestoreFix(grab: CGPoint(x: cursor.x - target.minX, y: cursor.y - target.minY),
                                 before: currentFrame, cursor: cursor)
-        // One-shot check, independent of mouse movement.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
-            self?.verifyRestore(token: token)
-        }
     }
 
-    /// Some apps keep the old grab offset after the restore, so the window ends
-    /// up away from the cursor. Check the real bounds once and re-place if needed.
-    private func verifyRestore(token: Int) {
-        guard let fix = restoreFix, fix.token == token, machine.isTracking,
-              let id = windowID, let ax else { return }
+    // At release only: no delayed AX writes while the pointer is moving.
+    private func verifyRestore() {
+        guard let fix = restoreFix, let id = windowID else { return }
         restoreFix = nil
         let p = lastPoint
         guard let b = WindowServer.info(id)?.bounds else { return }
@@ -478,26 +480,20 @@ final class DragController {
         let dy = p.y - b.minY - fix.grab.y
         let outside = p.x < b.minX || p.x > b.maxX
         guard outside || abs(dx) > 8 || abs(dy) > 8 else { return }
-        // The app keeps its own grab offset, so the smaller window would trail the cursor
-        // for the whole drag. Give it back its old size (same offset, so it follows the
-        // cursor) and apply the restore once at the drop instead.
         let ratio = fix.before.width > 0 ? min(max((fix.cursor.x - fix.before.minX) / fix.before.width, 0.05), 0.95) : 0.5
-        let grabY = min(max(fix.cursor.y - fix.before.minY, 8), 40)
-        let size = b.size
-        ax.withEnhancedUIDisabled {
-            ax.setSize(fix.before.size)
-            ax.setPosition(CGPoint(x: (p.x - fix.before.width * ratio).rounded(), y: (p.y - (fix.cursor.y - fix.before.minY)).rounded()))
-        }
-        logger.info("restore offset: app keeps grab, restore deferred to drop win=\(id)")
-        dropRestore = (size, ratio, grabY)
-        // No automatic learning: a fast drag lags the cursor by a frame and would
-        // wrongly blacklist healthy apps. Known offenders are listed above.
+        dropRestore = (b.size, ratio, min(max(fix.cursor.y - fix.before.minY, 8), 40))
     }
 
     // MARK: watchdog (missed mouse-up)
 
     private func startWatchdog() {
         guard watchdog == nil else { return }
+        // The watchdog only runs for confirmed moves and linked resizes.
+        escapeMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard event.keyCode == 53, let self, self.escapeMonitor != nil,
+                  self.machine.isTracking || self.resizing else { return }
+            self.cancelGesture()
+        }
         watchdogMisses = 0
         let t = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in self?.watchdogTick() }
         t.tolerance = 0.1
@@ -506,6 +502,10 @@ final class DragController {
     }
 
     private func stopWatchdog() {
+        if let monitor = escapeMonitor {
+            escapeMonitor = nil
+            NSEvent.removeMonitor(monitor)
+        }
         watchdog?.invalidate()
         watchdog = nil
         watchdogMisses = 0
@@ -521,17 +521,7 @@ final class DragController {
         endGesture()
     }
 
-    private func logNearBottom(_ p: CGPoint) {
-        guard let d = Geometry.display(at: p, in: displays) else { return }
-        let dist = d.frame.maxY - p.y
-        let near = dist <= detector.config.triggerDistance
-        defer { wasNearBottom = near }
-        guard near, !wasNearBottom else { return }    // once per entry, not per event
-        logger.info("near bottom bottomEdgeSnaps=\(self.detector.config.bottomEdgeSnaps, privacy: .public)")
-    }
-
     private func update(at p: CGPoint, useBar: Bool = true) {
-        logNearBottom(p)
         if useBar, updateSnapBar(at: p) { cancelDwell(); return }
         let det = detector.detect(point: p, velocity: velocity.velocity, displays: displays, current: current)
 
@@ -551,17 +541,13 @@ final class DragController {
             if pendingDwell != det {
                 pendingDwell = det
                 dwellWork?.cancel()
-                logger.info("shared edge: waiting zone=\(det.zone.rawValue, privacy: .public) display=\(det.displayID)")
                 let work = DispatchWorkItem { [weak self] in
                     guard let self, self.machine.isTracking else { return }
                     let again = self.detector.detect(point: self.lastPoint, velocity: .zero,
                                                      displays: self.displays, current: self.current)
                     // Still resting in the same display's shared band (possibly nearer a corner).
                     if let again, again.viaSharedEdge, again.displayID == det.displayID {
-                        logger.info("shared edge: snap zone=\(again.zone.rawValue, privacy: .public)")
                         self.apply(again)
-                    } else {
-                        logger.info("shared edge: passed through")
                     }
                 }
                 dwellWork = work
@@ -577,7 +563,6 @@ final class DragController {
     private func apply(_ det: Detection?) {
         guard det != current else { return }
         current = det
-        logger.info("zone -> \(det?.zone.rawValue ?? "none", privacy: .public)")
         machine.zoneChanged(det?.zone)
         if let det, let display = displays.first(where: { $0.id == det.displayID }) {
             let frame = targetFrame(det.zone, on: display)
@@ -591,6 +576,7 @@ final class DragController {
     }
 
     private func mouseUp(at pRaw: CGPoint, time: TimeInterval) {
+        stopWatchdog()
         // Released while the barrier holds: the preview shown is the held display's zone, so judge (and drop)
         // at the hold point, never at wherever the mouse-up event reports.
         var p = pRaw
@@ -616,7 +602,7 @@ final class DragController {
         let zone = machine.mouseUp()
         preview.hide(immediately: true)
         snapBar.hide(immediately: true)
-        if zone != nil { dropRecord = nil }   // a snap commit writes its own record
+        if zone == nil { verifyRestore() }
         if let zone, barTarget != nil, let barDisp {
             // Layout panel cell: never fall back to a zone frame (fill-remaining would widen it).
             let frame = lockedTarget ?? LayoutEngine.frame(unit: barTarget!, in: barDisp.visibleFrame, gap: CGFloat(settings.gap))
@@ -625,23 +611,16 @@ final class DragController {
         } else if let zone, let det, let display = displays.first(where: { $0.id == det.displayID }) {
             commit(zone: zone, display: display, target: lockedTarget, bar: nil)
         } else if let drop = dropRestore, let ax, let id = windowID {
-            let pending = dropRecord
-            dropRecord = nil
-            // After the app has processed the mouse-up (some browsers end their drag loop with its
-            // own offset), so the placement is not overwritten.
+            let token = generation
+            let display = Geometry.display(at: p, in: displays)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in
-                guard let self else { return }
-                // The same window may already be grabbed again; never resize it in the middle of a new drag,
-                // and put its original size back on record so the next restore still has it.
-                switch DeferredRestore.action(leftButtonDown: NSEvent.pressedMouseButtons & 1 != 0,
-                                              hasPendingRecord: pending != nil,
-                                              recordAlreadyStored: self.store.record(for: id) != nil) {
-                case .apply:
-                    self.applyDropRestore(drop, ax: ax, id: id, at: p)
-                case .putRecordBack:
-                    if let pending { self.store.recordSnap(windowID: pending.id, pending.record); self.persistStore() }
-                case .nothing:
-                    break
+                guard let self, let display, self.generation == token, self.canControl(ax.pid),
+                      NSEvent.pressedMouseButtons & 1 == 0, DisplayManager.displays().contains(display),
+                      self.uniqueFrame(ax, id: id) != nil else { return }
+                self.applyDropRestore(drop, ax: ax, id: id, at: p)
+                if let frame = ax.frame, Geometry.sizeNear(frame.size, drop.size) {
+                    self.store.forget(windowID: id)
+                    self.persistStore()
                 }
             }
         }
@@ -650,16 +629,22 @@ final class DragController {
 
     private func commit(zone: SnapZone, display: DisplayInfo, target explicitTarget: CGRect?,
                         bar: (unit: CGRect, layout: Int)?) {
-        guard let id = windowID, Permissions.canControl(pid: pid) else { return }
+        guard let id = windowID, canControl(pid), let info = WindowServer.info(id), info.pid == pid else { return }
         let target = explicitTarget ?? targetFrame(zone, on: display)
-        let ownerPID = Int32(pid)
-        let serverFrame = WindowServer.info(id)?.bounds ?? target
+        let serverFrame = info.bounds
         guard let win = ax ?? AXWindow.find(pid: pid, at: lastPoint, matching: serverFrame) else {
-            logger.error("commit failed: no AX window for win=\(id)")
+            logger.error("commit failed: no AX window")
             return
         }
-        let beforeSnap = originalFrame ?? store.takeIfStillSnapped(windowID: id, currentFrame: initialFrame, ownerPID: ownerPID)?.originalFrame ?? initialFrame
-        let achieved = place(win, id: id, target: target, zone: zone, display: display, before: beforeSnap)
+        let before = originalFrame ?? original(id: id, frame: initialFrame, pid: pid)
+        place(win, id: id, target: target, zone: zone, display: display, before: before, completion: { [weak self] frame in
+            guard let self, let frame else { return }
+            self.offerAssist(win, id: id, achieved: frame, zone: zone, display: display, bar: bar)
+        })
+    }
+
+    private func offerAssist(_ win: AXWindow, id: CGWindowID, achieved: CGRect, zone: SnapZone,
+                             display: DisplayInfo, bar: (unit: CGRect, layout: Int)?) {
         guard settings.snapAssistEnabled else { return }
         let units: [CGRect]
         if let bar {
@@ -677,132 +662,208 @@ final class DragController {
         session.start(id: id, anchor: win, display: display, targets: targets,
                       excluded: Set(settings.excludedBundleIDs),
                       anchorFrame: { [weak self] in self?.store.record(for: id)?.snappedFrame },
-                      onEnd: { [weak self, weak session] in if self?.assist === session { self?.assist = nil } }) { [weak self] candidate, cell, done in
-            guard let self else { done(false); return }
+                      restoreFocus: { [weak self] in self?.focus(win, id: id) },
+                      onEnd: { [weak self, weak session] in if self?.assist === session { self?.assist = nil } }) { [weak self, weak session] candidate, cell, done in
+            guard let self, let session, self.assist === session else { done(false); return }
             self.placeCandidate(candidate, target: cell.frame, zone: .anchorZone(forUnit: cell.unit),
-                                display: display, completion: done)
+                                display: display, session: session, anchor: win, anchorID: id, completion: done)
         }
     }
 
     /// Unminimized/unhidden windows are not resolvable at once: retry briefly (6 x 0.15 s).
     private func placeCandidate(_ item: SwitchWindow, target: CGRect, zone: SnapZone, display: DisplayInfo,
+                                session: PlacementAssistController, anchor: AXWindow, anchorID: CGWindowID,
                                 attempt: Int = 0, completion: @escaping (Bool) -> Void) {
         func retry() {
             guard attempt < 6 else { completion(false); return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self, weak session] in
+                guard let session, self?.assist === session else { return }
                 self?.placeCandidate(item, target: target, zone: zone, display: display,
-                                     attempt: attempt + 1, completion: completion)
+                                     session: session, anchor: anchor, anchorID: anchorID, attempt: attempt + 1, completion: completion)
             }
         }
         // Access may have changed since the picker opened. Never unhide a denied app.
-        guard Permissions.canControl(pid: item.pid) else { completion(false); return }
+        guard assist === session, settings.snapAssistEnabled, canControl(item.pid), canControl(anchor.pid),
+              DisplayManager.displays().contains(display), !machine.isTracking, !resizing else { completion(false); return }
         if attempt == 0, item.hidden { NSRunningApplication(processIdentifier: item.pid)?.unhide() }
         let point = CGPoint(x: item.frame.midX, y: item.frame.midY)
         guard let element = item.element ?? AXWindow.find(pid: item.pid, at: point, matching: item.frame)?.element else { retry(); return }
+        guard !CFEqual(element, anchor.element) else { completion(false); return }
         let win = AXWindow(element: element, pid: item.pid)
         if attempt == 0, item.minimized {
             guard AXUIElementSetAttributeValue(element, kAXMinimizedAttribute as CFString, kCFBooleanFalse) == .success else { completion(false); return }
         }
         guard let frame = win.frame else { retry(); return }
-        var id = item.id
-        if id >= 0xF0000000 {
-            let matches = WindowServer.onScreenNormalWindows(excludingPID: ownPID).filter {
-                $0.pid == item.pid && Geometry.isNear($0.bounds, frame, tolerance: 2)
-            }
-            guard matches.count == 1 else { retry(); return }
-            id = matches[0].id
+        // Require a unique live AX-to-CG match even for real window IDs.
+        let matches = WindowServer.onScreenNormalWindows(excludingPID: ownPID).filter {
+            $0.pid == item.pid && Geometry.isNear($0.bounds, frame)
         }
-        guard WindowServer.info(id)?.pid == item.pid else { retry(); return }
-        let before = store.takeIfStillSnapped(windowID: id, currentFrame: frame, ownerPID: item.pid)?.originalFrame ?? frame
-        let achieved = place(win, id: id, target: target, zone: zone, display: display, before: before)
-        SwitchWindowCatalog.activate(SwitchWindow(id: id, pid: item.pid, title: item.title, appName: item.appName,
-            frame: achieved, minimized: false, hidden: false, otherSpace: item.otherSpace,
-            zOrder: item.zOrder, element: element, icon: item.icon))
-        completion(true)
+        guard matches.count == 1, let id = matches.first?.id, id != anchorID,
+              item.id >= 0xF0000000 || id == item.id else { retry(); return }
+        let before = original(id: id, frame: frame, pid: item.pid)
+        place(win, id: id, target: target, zone: zone, display: display, before: before,
+              active: { [weak self, weak session] in
+                  guard let self, let session else { return false }
+                  return self.assist === session && self.settings.snapAssistEnabled && self.canControl(anchor.pid)
+              }, waitForFinal: true) { [weak self, weak session] result in
+            guard let self, let session, self.assist === session else { return }
+            completion(result != nil)
+            // Only a successful final pick closes its own session. Intermediate
+            // picks leave the keyboard on the remaining panel.
+            if result != nil, self.assist == nil { self.focus(win, id: id) }
+        }
     }
 
-    @discardableResult
+    private func focus(_ win: AXWindow, id: CGWindowID) {
+        guard canControl(win.pid), let info = WindowServer.info(id), info.pid == win.pid,
+              let frame = win.frame, Geometry.isNear(info.bounds, frame) else { return }
+        // Keep focus changes synchronous. Never enqueue a second raise after Escape.
+        let app = AXUIElementCreateApplication(win.pid)
+        AXUIElementSetMessagingTimeout(app, AXWindow.timeout)
+        _ = AXUIElementSetAttributeValue(app, kAXFocusedWindowAttribute as CFString, win.element)
+        guard AXUIElementPerformAction(win.element, kAXRaiseAction as CFString) == .success else { return }
+        NSRunningApplication(processIdentifier: win.pid)?.activate(options: [])
+    }
+
+    private func canControl(_ pid: pid_t) -> Bool {
+        isRunning && settings.enabled && pid != ownPID && !isExcluded(pid: pid) && Permissions.canControl(pid: pid)
+    }
+
+    // AXWindow.find can return a nearby same-size sibling. Require a single
+    // current CG match for the measured AX frame, including the requested ID.
+    private func uniqueFrame(_ win: AXWindow, id: CGWindowID) -> CGRect? {
+        guard let frame = win.frame, !frame.isEmpty else { return nil }
+        let matches = WindowServer.onScreenNormalWindows(excludingPID: ownPID).filter {
+            $0.pid == win.pid && Geometry.isNear($0.bounds, frame)
+        }
+        return matches.count == 1 && matches.first?.id == id ? frame : nil
+    }
+
+    private func original(id: CGWindowID, frame: CGRect, pid: pid_t) -> CGRect {
+        guard let record = store.record(for: id), record.ownerPID == nil || record.ownerPID == pid,
+              Geometry.sizeNear(record.snappedFrame.size, frame.size, tolerance: 3) else { return frame }
+        return record.originalFrame
+    }
+
+    // The record and callback are published only after an actual measurement.
+    // Normal snaps can offer assist immediately. Picker cells wait for the last
+    // check, so a transient success followed by a rejected write stays pickable.
     private func place(_ win: AXWindow, id: CGWindowID, target: CGRect, zone: SnapZone,
-                       display: DisplayInfo, before: CGRect) -> CGRect {
+                       display: DisplayInfo, before: CGRect, active: @escaping () -> Bool = { true },
+                       waitForFinal: Bool = false, completion: @escaping (CGRect?) -> Void = { _ in }) {
         pendingVerifications.removeValue(forKey: id)?.cancel()
-        win.setFrame(target)
-        let achieved = fixUp(win, target: target, zone: zone, visible: display.visibleFrame)
+        let token = generation
         let original = Geometry.ensureVisible(before, displays: displays)
-        let ownerPID = win.pid
-        store.recordSnap(windowID: id, SnapRecord(originalFrame: original, snappedFrame: achieved,
-                                                 zone: zone, displayID: display.id, ownerPID: ownerPID))
-        persistStore()
-        logger.info("snapped win=\(id) zone=\(zone.rawValue, privacy: .public) target=\(target.debugDescription, privacy: .private) got=\(achieved.debugDescription, privacy: .private)")
-
-        // Some apps apply geometry lazily (e.g. a maximized browser moved to another display re-maximizes
-        // itself there a moment later). Verify twice; if the window drifted, set the whole frame again.
-        scheduleVerification(win, id: id, target: target, zone: zone, display: display,
-                             original: original, expected: achieved, delays: [0.12, 0.35])
-        return achieved
-    }
-
-    private func scheduleVerification(_ win: AXWindow, id: CGWindowID, target: CGRect, zone: SnapZone,
-                                      display: DisplayInfo, original: CGRect, expected: CGRect, delays: [TimeInterval]) {
-        guard let delay = delays.first else { return }
-        let ownerPID = win.pid
-        let verification = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.pendingVerifications.removeValue(forKey: id)
-            guard !self.machine.isTracking, let f = win.frame else { return }   // user grabbed it again: leave it
-            var now = expected
-            // Compare with the target too: a window can report its old size right away (Chromium moved across
-            // displays keeps its old bounds), so `expected` may already be the wrong frame.
-            let sizeOff = abs(f.width - target.width) > 2 || abs(f.height - target.height) > 2
-            if !Geometry.isNear(f, expected, tolerance: 2) || sizeOff {
-                win.setFrame(target)
-                now = self.fixUp(win, target: target, zone: zone, visible: display.visibleFrame)
-                self.store.recordSnap(windowID: id, SnapRecord(originalFrame: original, snappedFrame: now,
-                                                              zone: zone, displayID: display.id, ownerPID: ownerPID))
-                self.persistStore()
-            }
-            self.scheduleVerification(win, id: id, target: target, zone: zone, display: display,
-                                      original: original, expected: now, delays: Array(delays.dropFirst()))
+        var delivered = false
+        var constrainedSize: CGSize?
+        var acceptedSize = false
+        func fixedSize(_ win: AXWindow) -> Bool {
+            var settable: DarwinBoolean = false
+            return AXUIElementIsAttributeSettable(win.element, kAXSizeAttribute as CFString, &settable) == .success
+                && !settable.boolValue
         }
-        pendingVerifications[id] = verification
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: verification)
-    }
-
-    /// Handles windows with a minimum size or fixed size: keep them attached
-    /// to the zone's side instead of overflowing off-screen.
-    @discardableResult
-    private func fixUp(_ win: AXWindow, target: CGRect, zone: SnapZone, visible: CGRect) -> CGRect {
-        guard let f = win.frame else { return target }
-        if Geometry.isNear(f, target, tolerance: 1) { return f }
-        let origin = LayoutEngine.anchoredOrigin(for: f.size, target: target, zone: zone, visible: visible)
-        if origin != f.origin { win.setPosition(origin) }
-        return win.frame ?? CGRect(origin: origin, size: f.size)
+        func check(_ owner: DragController, step: Int) {
+            guard owner.generation == token else { return }
+            owner.pendingVerifications.removeValue(forKey: id)
+            guard active(), owner.canControl(win.pid), !owner.machine.isTracking, !owner.resizing,
+                  WindowServer.info(id)?.pid == win.pid, DisplayManager.displays().contains(display),
+                  step == 0 || NSEvent.pressedMouseButtons & 1 == 0 else {
+                if !delivered { completion(nil) }
+                return
+            }
+            var frame = owner.uniqueFrame(win, id: id)
+            if let current = frame, !Geometry.isNear(current, target) {
+                win.withEnhancedUIDisabled {
+                    win.setPosition(target.origin)
+                    acceptedSize = win.setSize(target.size)
+                    win.setPosition(target.origin)
+                }
+                frame = win.frame
+                if let measured = frame, !Geometry.isNear(measured, target) {
+                    let origin = LayoutEngine.anchoredOrigin(for: measured.size, target: target, zone: zone,
+                                                             visible: display.visibleFrame)
+                    if origin != measured.origin {
+                        win.setPosition(origin)
+                        frame = win.frame
+                    }
+                }
+            }
+            var verified: CGRect?
+            if let actual = frame, !actual.isEmpty, let server = WindowServer.info(id), server.pid == win.pid,
+               Geometry.isNear(server.bounds, actual) {
+                let origin = LayoutEngine.anchoredOrigin(for: actual.size, target: target, zone: zone,
+                                                         visible: display.visibleFrame)
+                let stable = constrainedSize == actual.size && step == 2
+                let constrained = !Geometry.sizeNear(actual.size, target.size)
+                    && Geometry.isNear(actual, CGRect(origin: origin, size: actual.size))
+                    && (fixedSize(win) || (stable && acceptedSize && actual.width >= target.width - 2
+                                           && actual.height >= target.height - 2))
+                if Geometry.isNear(actual, target) || constrained { verified = actual }
+                constrainedSize = actual.size
+            }
+            if let achieved = verified, !waitForFinal || step == 2 {
+                let record = SnapRecord(originalFrame: original, snappedFrame: achieved,
+                                        zone: zone, displayID: display.id, ownerPID: win.pid)
+                if owner.store.record(for: id) != record {
+                    owner.store.recordSnap(windowID: id, record)
+                    owner.persistStore()
+                }
+                if !delivered { delivered = true; completion(achieved) }
+            }
+            guard step < 2 else {
+                if !delivered { completion(nil) }
+                return
+            }
+            let work = DispatchWorkItem { [weak owner] in
+                if let owner { check(owner, step: step + 1) }
+            }
+            owner.pendingVerifications[id] = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + (step == 0 ? 0.12 : 0.35), execute: work)
+        }
+        check(self, step: 0)
     }
 
     // MARK: keyboard tiling
 
     /// True when keyboard tiling may place windows of this app.
-    func canPlaceFromKeyboard(pid: pid_t) -> Bool { isRunning && pid != ownPID && !isExcluded(pid: pid) }
+    func canPlaceFromKeyboard(pid: pid_t) -> Bool {
+        isRunning && settings.enabled && pid != ownPID && !isExcluded(pid: pid)
+            && !machine.isTracking && machine.phase != .potentialDrag && !resizing
+    }
+
+    func beginKeyboardPlacement(screens: [DisplayInfo]) {
+        assist?.dismiss()
+        cancelAllVerifications()
+        displays = screens
+    }
 
     /// Places a window like a drop on the left/right edge. `pair` windows skip fill-remaining
     /// (they are placed as exact halves). Returns false when the window or display is unusable.
     @discardableResult
-    func placeFromKeyboard(_ win: AXWindow, id: CGWindowID, zone: SnapZone, pair: Bool) -> Bool {
-        guard isRunning, let frame = win.frame else { return false }
-        if displays.isEmpty { displays = DisplayManager.displays() }
-        guard let display = Geometry.display(at: CGPoint(x: frame.midX, y: frame.midY), in: displays) else { return false }
+    func placeFromKeyboard(_ win: AXWindow, id: CGWindowID, zone: SnapZone, pair: Bool, display: DisplayInfo,
+                           onVerified: @escaping () -> Void = {}) -> Bool {
+        guard canPlaceFromKeyboard(pid: win.pid), canControl(win.pid), let frame = uniqueFrame(win, id: id),
+              Geometry.display(at: CGPoint(x: frame.midX, y: frame.midY), in: displays) == display else { return false }
         let gap = CGFloat(settings.gap)
         var target = LayoutEngine.frame(for: zone, in: display.visibleFrame, gap: gap)
         if !pair, settings.fillRemaining, zone == .leftHalf || zone == .rightHalf {
             let others = WindowServer.onScreenNormalWindows(excludingPID: ownPID).filter { $0.id != id }.map(\.bounds)
             target = Neighbors.fillRemaining(zone: zone, visible: display.visibleFrame, gap: gap, others: others) ?? target
         }
-        let before = store.takeIfStillSnapped(windowID: id, currentFrame: frame, ownerPID: win.pid)?.originalFrame ?? frame
-        place(win, id: id, target: target, zone: zone, display: display, before: before)
+        let before = original(id: id, frame: frame, pid: win.pid)
+        // The return value means submitted only. A pair must not move the
+        // second window until the first has passed its final measurement.
+        place(win, id: id, target: target, zone: zone, display: display, before: before,
+              waitForFinal: pair) { measured in
+            if measured != nil { onVerified() }
+        }
         return true
     }
 
     private func cancelGesture() {
-        guard machine.isTracking || machine.phase == .potentialDrag else { return }
+        cancelAllVerifications()
+        assist?.dismiss()
+        guard machine.isTracking || machine.phase == .potentialDrag || resizing else { return }
         machine.cancel()
         hideSnapBar(immediately: true)
         cancelDwell()
@@ -810,7 +871,6 @@ final class DragController {
         endLinkedResize()
         stopWatchdog()
         restoreFix = nil
-        restoreDropRecord()
         dropRestore = nil
         current = nil
         currentTarget = nil
@@ -841,14 +901,6 @@ final class DragController {
         pendingDwell = nil
     }
 
-    /// Esc / watchdog / no AX at drop: the window kept its snapped size, so keep its record too.
-    private func restoreDropRecord() {
-        guard let drop = dropRecord else { return }
-        dropRecord = nil
-        store.recordSnap(windowID: drop.id, drop.record)
-        persistStore()
-    }
-
     /// Puts the restored-size window under the drop point, keeping the relative grab position.
     private func applyDropRestore(_ drop: (size: CGSize, grabRatioX: CGFloat, grabY: CGFloat),
                                   ax: AXWindow, id: CGWindowID, at p: CGPoint) {
@@ -864,11 +916,9 @@ final class DragController {
             ax.setSize(target.size)
             ax.setPosition(target.origin)
         }
-        logger.info("restored at drop win=\(id) to \(target.debugDescription, privacy: .private)")
     }
 
     private func endGesture() {
-        restoreDropRecord()
         dropRestore = nil
         stopWatchdog()
         hideSnapBar(immediately: true)
@@ -878,7 +928,6 @@ final class DragController {
         currentTarget = nil
         neighborFrames = nil
         restoreFix = nil
-        wasNearBottom = false
         preview.hide(immediately: true)
         machine.reset()
         windowID = nil

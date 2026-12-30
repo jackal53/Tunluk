@@ -810,6 +810,37 @@ def _run(*a):
     return subprocess.run(a, check=True, capture_output=True).stdout
 
 
+# Apple CMS hash-agility v1 attribute containing one 20-byte CDHash.
+_HASH_ATTR = bytes.fromhex('3082012906092a864886f7636409013182011a04820116')
+
+
+def _verified_dtd_offset(exe, data):
+    # Unknown layouts (including universal binaries) remain findings.
+    if not data.startswith(bytes.fromhex('cffaedfe')) or data.count(_HASH_ATTR) != 1:
+        return None
+    try:
+        loads = _run('/usr/bin/otool', '-l', str(exe))
+        bounds = re.findall(rb'cmd LC_CODE_SIGNATURE\s+cmdsize 16\s+dataoff (\d+)\s+datasize (\d+)', loads)
+        if len(bounds) != 1:
+            return None
+        start, size = map(int, bounds[0])
+        pos = data.index(_HASH_ATTR)
+        if not (start <= pos and start + size == len(data)):
+            return None
+        _run('/usr/bin/codesign', '--verify', '--strict', str(exe))
+        info = subprocess.run(['/usr/bin/codesign', '-dv', '--verbose=4', str(exe)],
+                              check=True, capture_output=True).stderr
+        hashes = re.findall(rb'(?m)^CDHash=([0-9a-f]{40})$', info)
+        if len(hashes) != 1 or Path(exe).read_bytes() != data:
+            return None
+        xml = plistlib.dumps({'cdhashes': [bytes.fromhex(hashes[0].decode())]})
+        if len(xml) == 278 and data.startswith(_HASH_ATTR + xml, pos):
+            return pos + len(_HASH_ATTR) + xml.index(APPLE_DTD.encode())
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+    return None
+
+
 def _binary(exe, disp):
     out = []
     for s in sorted({x for x in _run('nm', '-u', '-j', str(exe)).decode('utf-8', 'replace').split('\n') if x and ' ' not in x}):
@@ -820,7 +851,11 @@ def _binary(exe, disp):
             lib = ln.strip().rsplit(' (', 1)[0]
             if not lib.startswith(('/System/Library/Frameworks/', '/usr/lib/')) or re.search(r'network|cloudkit|multipeer', lib, I):
                 out.append((Finding(disp, 0, 'binary-library', 'HIGH', 'executable links ' + lib), ''))
-    n = sum(1 for u in re.findall(rb'(?i)\b(?:https?|wss?)://[\x21-\x7e]*', Path(exe).read_bytes()) if u.decode('latin-1').lower().rstrip('/') not in {x.rstrip('/') for x in NAMESPACES})
+    data = Path(exe).read_bytes()
+    dtd = _verified_dtd_offset(exe, data) if APPLE_DTD.encode() in data else None
+    n = sum(1 for match in re.finditer(rb'(?i)\b(?:https?|wss?)://[\x21-\x7e]*', data)
+            if match.start() != dtd and match.group().decode('latin-1').lower().rstrip('/')
+            not in {x.rstrip('/') for x in NAMESPACES})
     if n:
         out.append((Finding(disp, 0, 'binary-url', 'HIGH', '%d remote URL string(s) in the executable' % n), ''))
     return out
@@ -987,20 +1022,11 @@ EXCEPTIONS.extend([
       'if let url = URL(string: s) { NSWorkspace.shared.open(url) }', 1,
       'Reopens an already running app from its own local bundleURL (NSRunningApplication.bundleURL) to switch to its Space; no web URL is opened.'),
     E('Sources/Tunluk/Uninstaller.swift', 'process',
-      'let cleanup = Process()', 1,
-      "scheduleCleanup starts /bin/sh with fixed arguments (sleep 2; rm -f this app's own preference plists) after the app quits; local file removal only."),
-    E('Sources/Tunluk/Uninstaller.swift', 'process',
       'let p = Process()', 1,
       "ResetRunner starts /usr/bin/tccutil (the only executable UninstallFlow passes) to reset this app's own TCC permissions; local, no network."),
     E('Sources/Tunluk/Uninstaller.swift', 'process-args',
-      'cleanup.arguments = UninstallPlan.cleanupArguments(files: files)', 1,
-      'Arguments are fixed by UninstallPlan.cleanupArguments (FixSupport.swift): sh -c \'sleep 2; rm -f "$@"\' plus this app\'s own preference plist paths; local file removal only, no network.'),
-    E('Sources/Tunluk/Uninstaller.swift', 'process-args',
       'p.arguments = arguments', 1,
       'Arguments come from UninstallFlow only: ["reset", service, bundle id] for /usr/bin/tccutil, a local TCC permission reset; no network.'),
-    E('Sources/Tunluk/Uninstaller.swift', 'process-path',
-      'cleanup.executableURL = URL(fileURLWithPath: "/bin/sh")', 1,
-      "scheduleCleanup runs /bin/sh only with the fixed UninstallPlan.cleanupArguments (sleep 2; rm -f this app's own preference plists); local file removal, no network."),
     E('Sources/Tunluk/Uninstaller.swift', 'process-path',
       'p.executableURL = URL(fileURLWithPath: executable)', 1,
       "ResetRunner is only used by UninstallFlow, which always passes /usr/bin/tccutil; it resets this app's own TCC permissions locally, no network."),
@@ -1008,10 +1034,10 @@ EXCEPTIONS.extend([
       'NSWorkspace.shared.openApplication(at: url, configuration: config) { _, error in', 1,
       'Reopens an already running app from its own local bundleURL (NSRunningApplication.bundleURL) to switch to its Space; no web URL is opened.'),
     E('Sources/TunlukCore/UninstallFlow.swift', 'process-args',
-      'runner.run(executable: "/usr/bin/tccutil", arguments: ["reset", service, id], timeout: 3)', 1,
+      'runner.run(executable: "/usr/bin/tccutil", arguments: ["reset", service.rawValue, id], timeout: 3)', 1,
       "Fixed call: /usr/bin/tccutil reset <service> <this app's bundle id>; a local TCC permission reset, no network."),
     E('Sources/TunlukCore/UninstallFlow.swift', 'process-path',
-      'runner.run(executable: "/usr/bin/tccutil", arguments: ["reset", service, id], timeout: 3)', 1,
+      'runner.run(executable: "/usr/bin/tccutil", arguments: ["reset", service.rawValue, id], timeout: 3)', 1,
       "Fixed call: /usr/bin/tccutil reset <service> <this app's bundle id>; a local TCC permission reset, no network."),
     E('scripts/make_app_icon_from_png.swift', 'process',
       'let p = Process()', 1,

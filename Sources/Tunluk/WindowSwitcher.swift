@@ -126,27 +126,49 @@ extension Settings {
 }
 
 extension Notification.Name {
+    static let switcherRetryRequested = Notification.Name("tunlukSwitcherRetryRequested")
     static let switcherSettingsChanged = Notification.Name("tunlukSwitcherSettingsChanged")
     static let switcherTapStatusChanged = Notification.Name("tunlukSwitcherTapStatusChanged")
 }
 
 private final class SwitcherViewModel: ObservableObject {
-    @Published var windows: [SwitchWindow] = []
+    @Published var windows: [SwitchWindow] = [] { didSet { searchResults = nil } }
     @Published var selected = 0 { didSet { if oldValue != selected { onSelectionChanged?() } } }
     @Published var previews: [CGWindowID: NSImage] = [:]
     @Published var loading = true
-    @Published var searchMode = false
+    @Published var searchMode = false { didSet { searchResults = nil } }
     /// False only for the instant before the panel springs in.
     @Published var presented = true
-    @Published var query = "" { didSet { onQueryChanged?() } }
+    @Published var query = "" { didSet { if oldValue != query { onQueryChanged?(oldValue) } } }
     var openMouse = NSPoint.zero
-    var onCommit: ((Int) -> Void)?
+    var onCommit: ((SwitchWindow) -> Void)?
     var onSelectionChanged: (() -> Void)?
-    var onQueryChanged: (() -> Void)?
-    var filtered: [SwitchWindow] {
+    var onQueryChanged: ((String) -> Void)?
+    // Hover, preview updates and selection changes all reuse the current search.
+    private var searchResults: (query: String, matches: [SwitchWindow])?
+    var filtered: [SwitchWindow] { results(for: query) }
+    func results(for query: String) -> [SwitchWindow] {
         guard searchMode else { return windows }
+        if let searchResults, searchResults.query == query { return searchResults.matches }
         let indices = WindowSwitchLogic.filteredIndices(windows.map { ($0.title, $0.appName) }, query: query)
-        return indices.map { windows[$0] }
+        let matches = indices.map { windows[$0] }
+        searchResults = (query, matches)
+        return matches
+    }
+
+    func preserveSelection(from previous: [SwitchWindow], catalogChanged: Bool) {
+        guard previous.indices.contains(selected) else {
+            if selected >= 0 { selected = 0 }
+            return
+        }
+        let target = previous[selected]
+        let current = filtered
+        let matches = current.indices.filter {
+            (!catalogChanged || target.id < 0xF0000000) &&
+                current[$0].pid == target.pid && current[$0].id == target.id
+        }
+        // A missing or ambiguous result needs a new explicit choice.
+        selected = matches.count == 1 ? matches[0] : -1
     }
 }
 
@@ -227,7 +249,7 @@ private struct SwitcherView: View {
                 .onAppear { if !renderingToImage { searchFocused = true } }
             }
             Group {
-            if model.windows.isEmpty {
+            if model.windows.isEmpty || (model.loading && model.filtered.isEmpty) {
                 HStack(spacing: 10) {
                     if model.loading { ProgressView().controlSize(.small) }
                     Text(model.loading ? L("Loading windows…", "Pencereler yükleniyor…") : L("No windows found", "Pencere bulunamadı"))
@@ -280,12 +302,15 @@ private struct SwitcherView: View {
 
     private var grid: some View {
         let windows = model.filtered
+        let motionReduced = reduceMotion
+        let animation = selectionAnimation
         let bounds = frames.reduce(CGRect.null) { $0.union($1) }
         // Cards sit at their justified-row frames; a stale frame list (mid-update) draws nothing.
         return ZStack(alignment: .topLeading) {
             if frames.count == windows.count {
                 ForEach(Array(windows.enumerated()), id: \.element.id) { index, window in
-                    card(window, index: index, selected: index == model.selected, frame: frames[index])
+                    card(window, index: index, selected: index == model.selected, frame: frames[index],
+                         motionReduced: motionReduced, animation: animation)
                         .offset(x: frames[index].minX, y: frames[index].minY)
                 }
             }
@@ -294,63 +319,76 @@ private struct SwitcherView: View {
         .padding(M.outerPadding)
     }
 
-    @ViewBuilder private func card(_ window: SwitchWindow, index: Int, selected: Bool, frame: CGRect) -> some View {
-        let thumbWidth = max(1, frame.width - M.cardInsetX)
-        let thumbHeight = max(1, frame.height - M.cardExtraHeight)
-        VStack(alignment: .leading, spacing: 8) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(isDark ? Color.black.opacity(0.2) : Color.white.opacity(0.42))
-                if let preview = model.previews[window.id] {
-                    // The tile already has the window's proportions, so fill crops almost nothing for a normal
-                    // capture, and still covers the tile when a capture comes back at a different shape (video).
-                    Image(nsImage: preview).resizable().interpolation(.high).scaledToFill()
-                        .frame(width: thumbWidth, height: thumbHeight)
-                } else if let icon = window.icon {
-                    VStack(spacing: 8) {
-                        Image(nsImage: icon).resizable().scaledToFit().frame(width: 52, height: 52)
+    // Keep the image, material and labels independent of hover and selection changes.
+    private struct ThumbnailContent: View {
+        let window: SwitchWindow
+        let preview: NSImage?
+        let frame: CGRect
+        let isDark: Bool
+
+        var body: some View {
+            let thumbWidth = max(1, frame.width - M.cardInsetX)
+            let thumbHeight = max(1, frame.height - M.cardExtraHeight)
+            VStack(alignment: .leading, spacing: 8) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(isDark ? Color.black.opacity(0.2) : Color.white.opacity(0.42))
+                    if let preview {
+                        // The tile already has the window's proportions, so fill crops almost nothing for a normal
+                        // capture, and still covers the tile when a capture comes back at a different shape (video).
+                        Image(nsImage: preview).resizable().interpolation(.high).scaledToFill()
+                            .frame(width: thumbWidth, height: thumbHeight)
+                    } else if let icon = window.icon {
+                        VStack(spacing: 8) {
+                            Image(nsImage: icon).resizable().scaledToFit().frame(width: 52, height: 52)
+                        }
+                    }
+                    if let badge = SwitcherView.badge(window) {
+                        VStack { Spacer(); HStack { Spacer(); badge.padding(7) } }
                     }
                 }
-                if let badge = badge(window) {
-                    VStack { Spacer(); HStack { Spacer(); badge.padding(7) } }
+                .frame(width: thumbWidth, height: thumbHeight)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(alignment: .bottomLeading) {
+                    Group {
+                        if let icon = window.icon { Image(nsImage: icon).resizable().scaledToFit() }
+                        else { Image(systemName: "app").resizable().scaledToFit().padding(5) }
+                    }
+                    .frame(width: 30, height: 30)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(.white.opacity(0.55), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.25), radius: 4, y: 2)
+                    .offset(x: 8, y: 7)
                 }
-            }
-            .frame(width: thumbWidth, height: thumbHeight)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(alignment: .bottomLeading) {
-                Group {
-                    if let icon = window.icon { Image(nsImage: icon).resizable().scaledToFit() }
-                    else { Image(systemName: "app").resizable().scaledToFit().padding(5) }
+                .shadow(color: .black.opacity(0.08), radius: 3, y: 2)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(window.appName).font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.primary)
+                    Text(window.title.isEmpty ? L("(Untitled)", "(Başlıksız)") : window.title)
+                        .font(.system(size: 11)).foregroundColor(.secondary)
+                        .truncationMode(.middle)
                 }
-                .frame(width: 30, height: 30)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(.white.opacity(0.55), lineWidth: 1))
-                .shadow(color: .black.opacity(0.25), radius: 4, y: 2)
-                .offset(x: 8, y: 7)
+                .lineLimit(1)
+                .frame(width: max(1, thumbWidth - 4), height: M.headerHeight, alignment: .leading)
+                .padding(.leading, 4)
             }
-            .shadow(color: .black.opacity(0.08), radius: 3, y: 2)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(window.appName).font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(.primary)
-                Text(window.title.isEmpty ? L("(Untitled)", "(Başlıksız)") : window.title)
-                    .font(.system(size: 11)).foregroundColor(.secondary)
-                    .truncationMode(.middle)
-            }
-            .lineLimit(1)
-            .frame(width: max(1, thumbWidth - 4), height: M.headerHeight, alignment: .leading)
-            .padding(.leading, 4)
+            .padding(M.cardPadding)
+            .frame(width: frame.width, height: frame.height)
         }
-        .padding(M.cardPadding)
-        .frame(width: frame.width, height: frame.height)
+    }
+
+    @ViewBuilder private func card(_ window: SwitchWindow, index: Int, selected: Bool, frame: CGRect,
+                                   motionReduced: Bool, animation: Animation) -> some View {
+        ThumbnailContent(window: window, preview: model.previews[window.id], frame: frame, isDark: isDark)
         // Glow only on the card shape, not on its text and thumbnail.
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
             .fill(Color.white.opacity(isDark ? (selected ? 0.12 : 0.06) : (selected ? 0.5 : 0.35)))
             .shadow(color: selected ? Color(nsColor: .controlAccentColor).opacity(0.32) : .clear, radius: 11, y: 3))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
             .strokeBorder(selected ? Color(nsColor: .controlAccentColor) : .clear, lineWidth: 2))
-        .scaleEffect(selected && !reduceMotion ? 1.015 : 1)
-        .animation(selectionAnimation, value: selected)
+        .scaleEffect(selected && !motionReduced ? 1.015 : 1)
+        .animation(animation, value: selected)
         .contentShape(Rectangle())
         .onHover { inside in
             guard inside else { return }
@@ -359,10 +397,10 @@ private struct SwitcherView: View {
             guard abs(now.x - model.openMouse.x) + abs(now.y - model.openMouse.y) > 3 else { return }
             if model.selected != index { model.selected = index }
         }
-        .onTapGesture { model.onCommit?(index) }
+        .onTapGesture { model.onCommit?(window) }
     }
 
-    private func badge(_ window: SwitchWindow, compact: Bool = false) -> AnyView? {
+    private static func badge(_ window: SwitchWindow, compact: Bool = false) -> AnyView? {
         let label: (String, String)? = window.minimized ? ("arrow.down.right", L("Minimized", "Küçültüldü"))
             : window.hidden ? ("eye.slash", L("Hidden", "Gizli"))
             : window.otherSpace ? ("square.on.square", L("Other desktop", "Başka masaüstü")) : nil
@@ -385,7 +423,7 @@ private struct SwitcherView: View {
                 .frame(width: 76)
             Text(window.title).font(.system(size: 9)).foregroundColor(.secondary)
                 .lineLimit(1).truncationMode(.middle).frame(width: 76)
-            if let badge = badge(window, compact: true) { badge }
+            if let badge = Self.badge(window, compact: true) { badge }
         }
         .frame(width: 80, height: 102)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -396,7 +434,7 @@ private struct SwitcherView: View {
         .scaleEffect(index == model.selected && !reduceMotion ? 1.025 : 1)
         .animation(selectionAnimation, value: model.selected)
         .contentShape(Rectangle()).onHover { if $0 { hover(index: index) } }
-        .onTapGesture { model.onCommit?(index) }
+        .onTapGesture { model.onCommit?(window) }
     }
 
     private func titleRow(_ window: SwitchWindow, index: Int) -> some View {
@@ -409,7 +447,7 @@ private struct SwitcherView: View {
                     .lineLimit(1).truncationMode(.middle)
             }
             Spacer(minLength: 0)
-            if let badge = badge(window) { badge }
+            if let badge = Self.badge(window) { badge }
         }
         .font(.system(size: 12)).padding(.horizontal, 8).frame(height: 36)
         .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
@@ -420,7 +458,7 @@ private struct SwitcherView: View {
         .scaleEffect(index == model.selected && !reduceMotion ? 1.01 : 1)
         .animation(selectionAnimation, value: model.selected)
         .contentShape(Rectangle()).onHover { if $0 { hover(index: index) } }
-        .onTapGesture { model.onCommit?(index) }
+        .onTapGesture { model.onCommit?(window) }
     }
 
     private func hover(index: Int) {
@@ -618,6 +656,7 @@ private final class CommandTabTap {
 final class WindowSwitcher {
     /// Set when the Command+Tab preset is selected but the event tap could not be created.
     static private(set) var commandTabTapFailed = false
+    static private(set) var shortcutFailure: ShortcutFailure?
     private enum FocusRecord {
         case id(CGWindowID)
         case frame(pid_t, CGRect)
@@ -625,7 +664,7 @@ final class WindowSwitcher {
     private let model = SwitcherViewModel()
     private var panel: NSPanel?
     private var hostingView: NSHostingView<SwitcherView>?
-    private var mainHotkeys: [EventHotKeyRef] = []
+    private var mainHotkeys = ShortcutRegistration<EventHotKeyRef>()
     private var temporaryHotkeys: [EventHotKeyRef] = []
     private var handler: EventHandlerRef?
     private let commandTap = CommandTabTap()
@@ -637,6 +676,7 @@ final class WindowSwitcher {
     private var searchResignObserver: Any?
     private var overlay: NSPanel?
     private var cardFrames: [CGRect] = []   // justified-row frames of the filtered windows, for arrow navigation
+    private var revokeObserver: NSObjectProtocol?
     private var previewTask: Task<Void, Never>?
     private var mru: [FocusRecord] = []
     private var generation = 0 {
@@ -655,20 +695,9 @@ final class WindowSwitcher {
     private let activationQueue = DispatchQueue(label: "com.jk.tunluk.switcher.activation", qos: .userInitiated)
 
     init() {
-        var type = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-        let callback: EventHandlerUPP = { _, event, userData in
-            guard let event, let userData else { return OSStatus(eventNotHandledErr) }
-            let owner = Unmanaged<WindowSwitcher>.fromOpaque(userData).takeUnretainedValue()
-            var id = EventHotKeyID()
-            let status = GetEventParameter(event, UInt32(kEventParamDirectObject), UInt32(typeEventHotKeyID),
-                                           nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
-            guard status == noErr else { return status }
-            if Thread.isMainThread { owner.handleHotkey(id.id) }
-            else { DispatchQueue.main.async { owner.handleHotkey(id.id) } }
-            return noErr
+        NotificationCenter.default.addObserver(forName: .switcherRetryRequested, object: nil, queue: .main) { [weak self] _ in
+            self?.checkCommandTapHealth()
         }
-        InstallEventHandler(GetApplicationEventTarget(), callback, 1, &type,
-                            Unmanaged.passUnretained(self).toOpaque(), &handler)
         NotificationCenter.default.addObserver(forName: .switcherSettingsChanged, object: nil, queue: .main) { [weak self] _ in
             self?.registerMainHotkeys()
         }
@@ -693,9 +722,16 @@ final class WindowSwitcher {
         commandTap.onSearch = { [weak self] in self?.enterSearch() }
         commandTap.onHealthChanged = { [weak self] in self?.checkCommandTapHealth() }
         model.onSelectionChanged = { [weak self] in self?.scheduleOverlay() }
-        model.onQueryChanged = { [weak self] in self?.queryChanged() }
-        model.onCommit = { [weak self] index in
-            guard let self, self.model.windows.indices.contains(index) else { return }
+        model.onQueryChanged = { [weak self] in self?.queryChanged(previousQuery: $0) }
+        revokeObserver = NotificationCenter.default.addObserver(forName: Notification.Name("TunlukPreviewRevoked"),
+                                                                  object: nil, queue: .main) { [weak self] _ in
+            self?.hideOverlay()
+            self?.model.previews = [:]
+        }
+        model.onCommit = { [weak self] window in
+            guard let self, let index = self.model.filtered.firstIndex(where: {
+                $0.pid == window.pid && $0.id == window.id
+            }) else { return }
             self.model.selected = index
             self.close(commit: true)
         }
@@ -716,52 +752,93 @@ final class WindowSwitcher {
     }
 
     deinit {
+        if let revokeObserver { NotificationCenter.default.removeObserver(revokeObserver) }
         close(commit: false)
         commandTap.remove()
-        mainHotkeys.forEach { UnregisterEventHotKey($0) }
+        mainHotkeys.clear { UnregisterEventHotKey($0) }
         if let handler { RemoveEventHandler(handler) }
     }
 
+    private func ensureHandler() -> Bool {
+        if handler != nil { return true }
+        var type = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        let callback: EventHandlerUPP = { _, event, userData in
+            guard let event, let userData else { return OSStatus(eventNotHandledErr) }
+            let owner = Unmanaged<WindowSwitcher>.fromOpaque(userData).takeUnretainedValue()
+            var id = EventHotKeyID()
+            let status = GetEventParameter(event, UInt32(kEventParamDirectObject), UInt32(typeEventHotKeyID),
+                                           nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
+            guard status == noErr else { return status }
+            guard id.signature == 0x53465753 else { return OSStatus(eventNotHandledErr) }
+            if Thread.isMainThread { owner.handleHotkey(id.id) }
+            else { DispatchQueue.main.async { owner.handleHotkey(id.id) } }
+            return noErr
+        }
+        var installed: EventHandlerRef?
+        let status = InstallEventHandler(GetApplicationEventTarget(), callback, 1, &type,
+                                         Unmanaged.passUnretained(self).toOpaque(), &installed)
+        guard status == noErr, let installed else {
+            logger.error("switcher hotkey handler failed: \(status)")
+            return false
+        }
+        handler = installed
+        return true
+    }
+
     private func registerMainHotkeys() {
-        mainHotkeys.forEach { UnregisterEventHotKey($0) }
-        mainHotkeys.removeAll()
+        mainHotkeys.clear { UnregisterEventHotKey($0) }
         guard Settings.shared.switcherEnabled else {
-            commandTap.remove(); setTapFailed(false); close(commit: false); return
+            commandTap.remove()
+            setShortcutStatus(tapFailed: false, failure: nil)
+            close(commit: false)
+            return
         }
-        let shortcut = Settings.shared.switcherShortcut
-        if shortcut.usesEventTap {
-            if commandTap.install() { setTapFailed(false); return }
-            setTapFailed(true) // fall back to Carbon below; the system usually keeps Command+Tab
-        } else {
-            commandTap.remove(); setTapFailed(false)
-        }
-        let modifiers = shortcut.carbonModifiers
-        register(key: UInt32(kVK_Tab), modifiers: modifiers, id: 1, in: &mainHotkeys)
-        register(key: UInt32(kVK_Tab), modifiers: modifiers | UInt32(shiftKey), id: 2, in: &mainHotkeys)
+        if !Settings.shared.switcherShortcut.usesEventTap { commandTap.remove() }
+        retryShortcut()
     }
 
     func checkCommandTapHealth() {
-        guard Settings.shared.switcherEnabled, Settings.shared.switcherShortcut.usesEventTap else { return }
-        if commandTap.install() {
-            mainHotkeys.forEach { UnregisterEventHotKey($0) }
-            mainHotkeys.removeAll()
-            setTapFailed(false)
-        }
-        else { registerMainHotkeys() }
+        guard Settings.shared.switcherEnabled,
+              Settings.shared.switcherShortcut.usesEventTap || Self.shortcutFailure != nil else { return }
+        retryShortcut()
     }
 
-    private func setTapFailed(_ failed: Bool) {
-        guard WindowSwitcher.commandTabTapFailed != failed else { return }
-        WindowSwitcher.commandTabTapFailed = failed
+    private func retryShortcut() {
+        let shortcut = Settings.shared.switcherShortcut
+        if shortcut.usesEventTap, commandTap.install() {
+            mainHotkeys.clear { UnregisterEventHotKey($0) }
+            setShortcutStatus(tapFailed: false, failure: nil)
+            return
+        }
+        let modifiers = shortcut.carbonModifiers
+        let ready = ensureHandler()
+        let failure = mainHotkeys.retry(handlerReady: ready) { backwards in
+            Self.registerKey(key: UInt32(kVK_Tab), modifiers: backwards ? modifiers | UInt32(shiftKey) : modifiers,
+                             id: backwards ? 2 : 1)
+        }
+        setShortcutStatus(tapFailed: shortcut.usesEventTap, failure: failure)
+    }
+
+    private func setShortcutStatus(tapFailed: Bool, failure: ShortcutFailure?) {
+        guard Self.commandTabTapFailed != tapFailed || Self.shortcutFailure != failure else { return }
+        Self.commandTabTapFailed = tapFailed
+        Self.shortcutFailure = failure
         NotificationCenter.default.post(name: .switcherTapStatusChanged, object: nil)
     }
 
-    private func register(key: UInt32, modifiers: UInt32, id: UInt32, in refs: inout [EventHotKeyRef]) {
+    private static func registerKey(key: UInt32, modifiers: UInt32, id: UInt32) -> EventHotKeyRef? {
         var ref: EventHotKeyRef?
         let hotkeyID = EventHotKeyID(signature: OSType(0x53465753), id: id)
         let status = RegisterEventHotKey(key, modifiers, hotkeyID, GetApplicationEventTarget(), 0, &ref)
-        if status == noErr, let ref { refs.append(ref) }
-        else { logger.error("switcher hotkey id=\(id) key=\(key) mods=\(modifiers) failed: \(status)") }
+        guard status == noErr, let ref else {
+            logger.error("switcher hotkey registration failed: \(status)")
+            return nil
+        }
+        return ref
+    }
+
+    private func registerTemporary(key: UInt32, modifiers: UInt32, id: UInt32) {
+        if let ref = Self.registerKey(key: key, modifiers: modifiers, id: id) { temporaryHotkeys.append(ref) }
     }
 
     private func handleHotkey(_ id: UInt32) {
@@ -781,7 +858,6 @@ final class WindowSwitcher {
     }
 
     private func open(backwards: Bool) {
-        logger.info("switcher open backwards=\(backwards)")
         SwitcherMetrics.scale = Settings.shared.switcherSize.scale
         isOpen = true
         commandTap.beginSession()
@@ -803,19 +879,17 @@ final class WindowSwitcher {
         let visibleLookup = Dictionary(visible.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         model.windows = visibleIDs.compactMap { visibleLookup[$0] }
         model.selected = WindowSwitchLogic.initialSelection(count: visibleIDs.count, backwards: backwards) ?? 0
-        if needsPreviews {
-            for id in visibleIDs { model.previews[id] = WindowSwitcherPreviewCache.shared.image(for: id) }
-        }
+        // Join revocation handling now. Images arrive only after collection.
+        if needsPreviews { WindowSwitcherPreviewCache.shared.beginSession() }
         showPanel()
-        resizePanel()
         let modifiers = Settings.shared.switcherShortcut.carbonModifiers
-        // With the event tap Esc is consumed by the tap itself; Carbon keys are the fallback.
+        // The event tap already handles Esc and Space during the session.
         if !commandTap.isInstalled {
-            register(key: UInt32(kVK_Escape), modifiers: modifiers, id: 3, in: &temporaryHotkeys)
-            register(key: UInt32(kVK_Escape), modifiers: modifiers | UInt32(shiftKey), id: 3, in: &temporaryHotkeys)
-            register(key: UInt32(kVK_Escape), modifiers: 0, id: 4, in: &temporaryHotkeys)
+            registerTemporary(key: UInt32(kVK_Escape), modifiers: modifiers, id: 3)
+            registerTemporary(key: UInt32(kVK_Escape), modifiers: modifiers | UInt32(shiftKey), id: 3)
+            registerTemporary(key: UInt32(kVK_Escape), modifiers: 0, id: 4)
+            registerTemporary(key: UInt32(kVK_Space), modifiers: modifiers, id: 5)
         }
-        register(key: UInt32(kVK_Space), modifiers: modifiers, id: 5, in: &temporaryHotkeys)
         globalFlags = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
             self?.checkRelease(event.modifierFlags)
         }
@@ -836,12 +910,12 @@ final class WindowSwitcher {
             let orderedIDs = WindowSwitchLogic.ordered(entries, mru: self.resolve(history, in: found))
             let byID = Dictionary(found.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             let sorted = orderedIDs.compactMap { byID[$0] }
-            DispatchQueue.main.async {
-                guard self.generation == currentGeneration else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.generation == currentGeneration else { return }
+                let previous = self.model.filtered
                 self.model.windows = sorted
                 if self.model.searchMode {
-                    // The user already started searching: keep their place, do not reset it.
-                    self.model.selected = WindowSwitchLogic.clampedSelection(self.model.selected, count: self.model.filtered.count) ?? 0
+                    self.model.preserveSelection(from: previous, catalogChanged: true)
                 } else {
                     let initial = WindowSwitchLogic.initialSelection(count: sorted.count, backwards: backwards) ?? 0
                     self.model.selected = ((initial + self.navigationSteps) % max(sorted.count, 1) + max(sorted.count, 1)) % max(sorted.count, 1)
@@ -851,10 +925,10 @@ final class WindowSwitcher {
                 self.resizePanel()
                 if self.needsPreviews {
                     let ids = Set(sorted.compactMap { $0.id < 0xF0000000 ? $0.id : nil })
-                    for id in ids { self.model.previews[id] = WindowSwitcherPreviewCache.shared.image(for: id) }
                     WindowSwitcherPreviewCache.shared.refresh(ids: ids) { [weak self] id, image in
                         guard let self, self.generation == currentGeneration else { return }
                         self.model.previews[id] = image
+                        guard image != nil else { return }
                         if self.model.filtered.indices.contains(self.model.selected),
                            self.model.filtered[self.model.selected].id == id { self.scheduleOverlay() }
                     }
@@ -865,19 +939,17 @@ final class WindowSwitcher {
     }
 
     private func showPanel() {
-        let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
-        let frame = NSRect(x: 0, y: 0, width: 260, height: 90)
+        model.presented = false
+        let (frame, view) = panelLayout()
         let panel = SwitcherPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.level = .statusBar
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
-        let appearance = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) ?? .aqua
-        if hostingView == nil { hostingView = NSHostingView(rootView: SwitcherView(model: model, frames: [], appearance: appearance, style: Settings.shared.switcherStyle)) }
+        if let hostingView { hostingView.rootView = view }
+        else { hostingView = NSHostingView(rootView: view) }
         panel.contentView = hostingView
-        panel.setFrameOrigin(NSPoint(x: (screen?.frame.midX ?? 0) - 130, y: (screen?.frame.midY ?? 0) - 45))
-        model.presented = false
         panel.alphaValue = 0
         panel.orderFrontRegardless()
         self.panel = panel
@@ -905,8 +977,7 @@ final class WindowSwitcher {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { panel.orderOut(nil) }   // if the completion is lost
     }
 
-    private func resizePanel() {
-        guard let panel else { return }
+    private func panelLayout() -> (NSRect, SwitcherView) {
         typealias M = SwitcherMetrics
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         let space = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 700)
@@ -914,9 +985,19 @@ final class WindowSwitcher {
         let layout = M.layout(windows: model.filtered, in: space, style: style, search: model.searchMode)
         cardFrames = layout.frames
         let appearance = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) ?? .aqua
-        hostingView?.rootView = SwitcherView(model: model, frames: layout.frames, appearance: appearance, style: style)
-        panel.setFrame(NSRect(x: space.midX - layout.size.width / 2, y: space.midY - layout.size.height / 2,
-                              width: layout.size.width, height: layout.size.height), display: true)
+        let frame = NSRect(x: space.midX - layout.size.width / 2, y: space.midY - layout.size.height / 2,
+                           width: layout.size.width, height: layout.size.height)
+        return (frame, SwitcherView(model: model, frames: layout.frames, appearance: appearance, style: style))
+    }
+
+    private func resizePanel() {
+        guard let panel else { return }
+        let (frame, view) = panelLayout()
+        if hostingView?.rootView.frames != view.frames || hostingView?.rootView.style != view.style ||
+            hostingView?.rootView.appearance != view.appearance {
+            hostingView?.rootView = view
+        }
+        if panel.frame != frame { panel.setFrame(frame, display: true) }
     }
 
     private func enterSearch() {
@@ -924,6 +1005,8 @@ final class WindowSwitcher {
         model.searchMode = true
         model.selected = WindowSwitchLogic.clampedSelection(model.selected, count: model.filtered.count) ?? 0
         resizePanel()
+        temporaryHotkeys.forEach { UnregisterEventHotKey($0) }
+        temporaryHotkeys.removeAll()
         commandTap.endSession() // Esc now belongs to the search panel.
         guard let panel else { return }
         panel.makeKeyAndOrderFront(nil)
@@ -938,6 +1021,13 @@ final class WindowSwitcher {
             guard let self, self.isOpen, self.model.searchMode, event.window === self.panel,
                   self.panel?.isKeyWindow == true else { return event }
             let key = Int(event.keyCode)
+            if let editor = self.panel?.firstResponder as? NSTextView,
+               editor.hasMarkedText() || key == kVK_LeftArrow || key == kVK_RightArrow { return event }
+            if self.model.selected < 0, !self.model.filtered.isEmpty,
+               [kVK_Tab, kVK_UpArrow, kVK_DownArrow].contains(key) {
+                self.model.selected = 0
+                return nil
+            }
             if key == kVK_Escape { self.close(commit: false); return nil }
             if key == kVK_Return || key == kVK_ANSI_KeypadEnter { self.close(commit: true); return nil }
             if key == kVK_UpArrow || key == kVK_DownArrow {
@@ -963,9 +1053,9 @@ final class WindowSwitcher {
         }
     }
 
-    private func queryChanged() {
+    private func queryChanged(previousQuery: String) {
         guard model.searchMode else { return }
-        model.selected = WindowSwitchLogic.clampedSelection(model.selected, count: model.filtered.count) ?? 0
+        model.preserveSelection(from: model.results(for: previousQuery), catalogChanged: false)
         resizePanel()
         scheduleOverlay()
     }
@@ -986,8 +1076,9 @@ final class WindowSwitcher {
             guard !Task.isCancelled, let self, self.isOpen, self.generation == currentGeneration,
                   self.model.filtered.indices.contains(self.model.selected),
                   self.model.filtered[self.model.selected].id == window.id else { return }
-            let image = await WindowSwitcherPreviewCache.captureSelected(id: window.id)
-                ?? WindowSwitcherPreviewCache.shared.image(for: window.id)
+            let captured = await WindowSwitcherPreviewCache.captureSelected(id: window.id)
+            guard !Task.isCancelled, self.isOpen, self.generation == currentGeneration else { return }
+            let image = captured ?? WindowSwitcherPreviewCache.shared.image(for: window.id)
             guard !Task.isCancelled, let image, !(window.minimized && image.size == .zero) else { return }
             self.showOverlay(window: window, image: image)
         }
@@ -1045,6 +1136,7 @@ final class WindowSwitcher {
 
     private func close(commit: Bool) {
         guard isOpen else { return }
+        if commit && model.searchMode && !model.filtered.indices.contains(model.selected) { return }
         if commit && model.loading && !model.filtered.indices.contains(model.selected) {
             pendingCommit = true
             commandTap.suspendSession()
@@ -1059,18 +1151,20 @@ final class WindowSwitcher {
         isOpen = false
         hideOverlay()
         commandTap.endSession()
-        logger.info("switcher \(commit ? "commit" : "cancel")")
         pendingCommit = false
         generation += 1
         WindowSwitcherPreviewCache.shared.endSession()
+        model.previews = [:]
         stopInput()
         // Start activating before the panel goes away, so the AX work does not wait for it
         // and the chosen window appears as the panel disappears (no gap / flash).
         if commit, model.filtered.indices.contains(model.selected) {
             let window = model.filtered[model.selected]
-            logger.info("switcher activate pid=\(window.pid) minimized=\(window.minimized) count=\(self.model.windows.count)")
             record(window.id < 0xF0000000 ? .id(window.id) : .frame(window.pid, window.frame))
-            activationQueue.async { SwitchWindowCatalog.activate(window) }
+            let request = generation
+            activationQueue.async { [weak self] in
+                SwitchWindowCatalog.activate(window) { [weak self] in self?.isCurrentGeneration(request) == true }
+            }
         }
         dismiss(panel)
         panel = nil

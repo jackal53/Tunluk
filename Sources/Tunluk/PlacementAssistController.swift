@@ -210,15 +210,19 @@ final class PlacementAssistController {
     private var observers: [NSObjectProtocol] = []
 
     func start(id: CGWindowID, anchor: AXWindow, display: DisplayInfo, targets: [Cell], excluded: Set<String>,
-               anchorFrame: @escaping () -> CGRect?, onEnd: @escaping () -> Void,
+               anchorFrame: @escaping () -> CGRect?, restoreFocus: @escaping () -> Void, onEnd: @escaping () -> Void,
                pick: @escaping (SwitchWindow, Cell, @escaping (Bool) -> Void) -> Void) {
         ended = onEnd
         place = pick
-        escape = {
-            guard let frame = anchor.frame else { return }
-            SwitchWindowCatalog.activate(SwitchWindow(id: id, pid: anchor.pid, title: "", appName: "", frame: frame,
-                minimized: false, hidden: false, otherSpace: false, zOrder: nil, element: anchor.element, icon: nil))
-        }
+        escape = restoreFocus
+        observers.append(NotificationCenter.default.addObserver(
+            forName: Notification.Name("TunlukPreviewRevoked"), object: nil, queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            for panel in self.panels {
+                (panel.contentView as? AssistGrid)?.cards.forEach { $0.thumbnail = nil }
+            }
+        })
         // Monitor only for the lifetime of the picker, including its initial catalog request.
         let mask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         if let m = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] _ in self?.dismiss() }) { monitors.append(m) }
@@ -228,15 +232,20 @@ final class PlacementAssistController {
         }) { monitors.append(m) }
         // Display layout / Space change invalidates the cell geometry and the panels' Space.
         let dismissOn: [(NotificationCenter, Notification.Name)] = [
-            (.default, NSApplication.didChangeScreenParametersNotification),
             (NSWorkspace.shared.notificationCenter, NSWorkspace.activeSpaceDidChangeNotification)]
         for (center, name) in dismissOn {
             observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.dismiss() })
         }
+        observers.append(NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            if !DisplayManager.displays().contains(display) { self?.dismiss() }
+        })
         watch = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             guard let expected = anchorFrame(), let actual = WindowServer.info(id), actual.pid == anchor.pid,
                   Geometry.isNear(actual.bounds, expected, tolerance: 4) else { self?.dismiss(); return }
         }
+        previews.beginSession()
         catalog = Task.detached(priority: .userInitiated) { [weak self] in
             let all = SwitchWindowCatalog.collect(forAssist: true)
             guard !Task.isCancelled else { return }

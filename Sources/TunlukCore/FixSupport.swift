@@ -23,12 +23,3 @@ public enum DeferredRestore {
         return hasPendingRecord && !recordAlreadyStored ? .putRecordBack : .nothing
     }
 }
-
-/// Pieces of the uninstall that can be checked without running it.
-public enum UninstallPlan {
-    /// Arguments for `/bin/sh` that delete `files`. The paths travel as separate arguments and never
-    /// become part of the command text, so quotes and spaces in a path cannot change the command.
-    public static func cleanupArguments(files: [String]) -> [String] {
-        ["-c", "sleep 2; rm -f \"$@\"", "tunluk-cleanup"] + files
-    }
-}

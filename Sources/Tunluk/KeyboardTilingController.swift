@@ -7,6 +7,7 @@ import TunlukCore
 final class KeyboardTilingController {
     private let settings: Settings
     private let drag: DragController
+    private var command = 0
     private var port: CFMachPort?
     private var source: CFRunLoopSource?
     private var swallowedKeyDown: Set<Int64> = []
@@ -52,6 +53,7 @@ final class KeyboardTilingController {
     func stop() { remove() }
 
     private func remove() {
+        command &+= 1
         if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
         if let port { CGEvent.tapEnable(tap: port, enable: false); CFMachPortInvalidate(port) }
         port = nil; source = nil; swallowedKeyDown.removeAll()
@@ -76,7 +78,13 @@ final class KeyboardTilingController {
             swallowedKeyDown.insert(key)
             if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
                 let pid = app.processIdentifier
-                DispatchQueue.main.async { [weak self] in self?.perform(action, pid: pid) }
+                command &+= 1
+                let token = command
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.command == token, self.settings.keyboardTiling,
+                          NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return }
+                    self.perform(action, pid: pid)
+                }
             }
             return true
         case .keyUp:
@@ -97,36 +105,57 @@ final class KeyboardTilingController {
         case .pairLeft: left = true; pair = true
         case .pairRight: left = false; pair = true
         }
-        guard let placed = placeFocusedWindow(pid: pid, zone: left ? .leftHalf : .rightHalf, pair: pair),
-              pair, let display = placed.display else { return }
+        let token = command
+        placeFocusedWindow(pid: pid, zone: left ? .leftHalf : .rightHalf, pair: pair) { [weak self] placed in
+            guard pair, let self, self.command == token, self.settings.keyboardTiling,
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                  let current = self.focusedWindow(pid: pid), CFEqual(current.element, placed.element),
+                  self.windowID(of: current) == placed.id else { return }
+            self.placePartner(for: placed, left: left)
+        }
+    }
 
+    private func placePartner(for placed: PlacedWindow, left: Bool) {
         // Next window behind the focused one on the same display (list is front-to-back).
-        let displays = DisplayManager.displays()
+        let display = placed.display
+        let displays = placed.screens
         let candidates = WindowServer.onScreenNormalWindows(excludingPID: ownPID).filter { w in
             w.id != placed.id && w.bounds.width >= 100 && w.bounds.height >= 100
                 && Geometry.display(at: CGPoint(x: w.bounds.midX, y: w.bounds.midY), in: displays)?.id == display.id
         }
         for w in candidates {
-            guard Permissions.canControl(pid: w.pid),
-                  let ax = AXWindow.find(pid: w.pid, at: CGPoint(x: w.bounds.midX, y: w.bounds.midY), matching: w.bounds)
+            guard canPlace(pid: w.pid),
+                  let ax = AXWindow.find(pid: w.pid, at: CGPoint(x: w.bounds.midX, y: w.bounds.midY), matching: w.bounds),
+                  !CFEqual(ax.element, placed.element),
+                  windowID(of: ax) == w.id
             else { continue }
-            drag.placeFromKeyboard(ax, id: w.id, zone: left ? .rightHalf : .leftHalf, pair: true)
-            return
+            if drag.placeFromKeyboard(ax, id: w.id, zone: left ? .rightHalf : .leftHalf,
+                                      pair: true, display: display) { return }
         }
     }
 
     /// Shared placement path: the keyboard shortcuts and the status-bar menu both put the app's
     /// focused window into a zone through the drag engine (Tunluk's gap, restore bookkeeping).
-    struct PlacedWindow { let id: CGWindowID; let display: DisplayInfo? }
+    struct PlacedWindow {
+        let id: CGWindowID
+        let element: AXUIElement
+        let display: DisplayInfo
+        let screens: [DisplayInfo]
+    }
 
     @discardableResult
-    func placeFocusedWindow(pid: pid_t, zone: SnapZone, pair: Bool = false) -> PlacedWindow? {
+    func placeFocusedWindow(pid: pid_t, zone: SnapZone, pair: Bool = false,
+                            onVerified: @escaping (PlacedWindow) -> Void = { _ in }) -> PlacedWindow? {
         guard drag.canPlaceFromKeyboard(pid: pid), Permissions.canControl(pid: pid),
               let focused = focusedWindow(pid: pid), let focusedID = windowID(of: focused),
               let frame = focused.frame else { return nil }
-        let display = Geometry.display(at: CGPoint(x: frame.midX, y: frame.midY), in: DisplayManager.displays())
-        guard drag.placeFromKeyboard(focused, id: focusedID, zone: zone, pair: pair) else { return nil }
-        return PlacedWindow(id: focusedID, display: display)
+        let screens = DisplayManager.displays()
+        guard let display = Geometry.display(at: CGPoint(x: frame.midX, y: frame.midY), in: screens) else { return nil }
+        drag.beginKeyboardPlacement(screens: screens)
+        let placed = PlacedWindow(id: focusedID, element: focused.element, display: display, screens: screens)
+        guard drag.placeFromKeyboard(focused, id: focusedID, zone: zone, pair: pair,
+                                     display: display, onVerified: { onVerified(placed) }) else { return nil }
+        return placed
     }
 
     /// Check the target permission without querying its windows.
@@ -141,6 +170,7 @@ final class KeyboardTilingController {
         guard AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &value) == .success,
               let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
         let element = value as! AXUIElement
+        guard AXUIElementSetMessagingTimeout(element, AXWindow.timeout) == .success else { return nil }
         var fs: CFTypeRef?
         if AXUIElementCopyAttributeValue(element, "AXFullScreen" as CFString, &fs) == .success,
            (fs as? Bool) == true { return nil }
@@ -149,7 +179,8 @@ final class KeyboardTilingController {
 
     private func windowID(of win: AXWindow) -> CGWindowID? {
         guard let frame = win.frame else { return nil }
-        return WindowServer.onScreenNormalWindows(excludingPID: ownPID)
-            .first { $0.pid == win.pid && Geometry.isNear($0.bounds, frame, tolerance: 2) }?.id
+        let matches = WindowServer.onScreenNormalWindows(excludingPID: ownPID)
+            .filter { $0.pid == win.pid && Geometry.isNear($0.bounds, frame, tolerance: 2) }
+        return matches.count == 1 ? matches.first?.id : nil
     }
 }

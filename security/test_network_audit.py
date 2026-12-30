@@ -237,6 +237,30 @@ class ScanTests(unittest.TestCase):
                     self.assertIsInstance(na.scan_text(path, text), list)
 
 
+class SignatureTests(unittest.TestCase):
+    def test_only_verified_hash_metadata_is_skipped(self):
+        xml = na.plistlib.dumps({'cdhashes': [bytes(20)]})
+        prefix = bytes.fromhex('cffaedfe')
+        attr = na._HASH_ATTR + xml
+        with tempfile.TemporaryDirectory() as folder, patch.object(na, '_run') as run, \
+                patch.object(subprocess, 'run') as display:
+            exe = Path(folder) / 'binary'
+            display.return_value.stderr = b'CDHash=' + b'0' * 40
+            def scan(data, start=4, valid=True):
+                exe.write_bytes(data)
+                loads = b'cmd LC_CODE_SIGNATURE\n cmdsize 16\n dataoff %d\n datasize %d' % (start, len(data)-start)
+                run.side_effect = [b'', b'', loads, b'' if valid else subprocess.CalledProcessError(1, 'verify')]
+                return na._binary(exe, 'binary')
+            self.assertFalse(scan(prefix + attr))
+            self.assertTrue(scan(prefix + attr, valid=False))
+            self.assertTrue(scan(prefix + attr, start=5))
+            self.assertTrue(scan(prefix + attr.replace(b'cdhashes', b'cdhashxx')))
+            self.assertTrue(scan(prefix + attr + xml))
+            self.assertTrue(scan(prefix + attr + (H + 'example.invalid').encode()))
+            display.return_value.stderr = b'CDHash=' + b'1' * 40
+            self.assertTrue(scan(prefix + attr))
+
+
 class TreeTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()

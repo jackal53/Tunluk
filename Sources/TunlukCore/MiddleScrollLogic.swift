@@ -15,7 +15,11 @@ public enum MiddleScrollLogic {
 
         public mutating func step(elapsed: Double, interval: Double? = nil) -> Double {
             guard elapsed > 0 else { return 0 }
-            let frame = interval ?? elapsed
+            // The fallback timer has a fixed requested rate. Scheduling jitter
+            // must not train the display estimator, even while the button is idle.
+            guard let frame = interval else {
+                return elapsed <= period * 1.25 ? elapsed : period
+            }
             let sample = min(frame > 0 ? frame : elapsed, 1.0 / 30)
             if sample > period * 1.25 {
                 if delayed { period *= 1.12 }
@@ -24,8 +28,7 @@ public enum MiddleScrollLogic {
             }
             delayed = false
             // A new, faster display interval must bound the very next frame.
-            // Ignore short timer callbacks as evidence of a refresh-rate change.
-            if interval != nil && sample < period * 0.80 {
+            if sample < period * 0.80 {
                 period = sample
             } else {
                 period += (sample - period) * 0.25

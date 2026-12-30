@@ -11,6 +11,9 @@ final class MiddleScrollController {
     private static let ownEvent: Int64 = 0x54554E4C
 
     private let settings: Settings
+    var onEnablementChanged: (() -> Void)?
+    private var enabledBySettings: Bool
+    private var wanted = false
     private var port: CFMachPort?
     private var source: CFRunLoopSource?
     private var timer: Timer?
@@ -36,8 +39,13 @@ final class MiddleScrollController {
 
     init(settings: Settings) {
         self.settings = settings
+        enabledBySettings = settings.middleScrollEnabled && settings.enabled
         NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.sync()
+            guard let self else { return }
+            let enabled = self.settings.middleScrollEnabled && self.settings.enabled
+            guard enabled != self.enabledBySettings else { return }
+            self.enabledBySettings = enabled
+            self.onEnablementChanged?()
         }
         // A release can get lost across sleep or a user switch.
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
@@ -50,24 +58,23 @@ final class MiddleScrollController {
             // A detached display may stop delivering frames before mouse-up.
             self?.stop()
         }
-        sync()
     }
 
-    /// Installs or removes the event tap; nothing runs while the feature is off.
-    func sync() {
+    /// AppDelegate owns the single retry timer for launch, grants and settings changes.
+    func sync(trusted: Bool) {
+        enabledBySettings = settings.middleScrollEnabled && settings.enabled
+        wanted = enabledBySettings && trusted && !OnboardingWindowController.shared.isNeeded
         if wanted { install() } else { remove() }
     }
 
-    private var wanted: Bool {
-        settings.middleScrollEnabled && settings.enabled && Permissions.isTrusted
-            && !OnboardingWindowController.shared.isNeeded
+    private var installed: Bool {
+        port.map { CFMachPortIsValid($0) && CGEvent.tapIsEnabled(tap: $0) } ?? false
     }
 
-    /// True while the feature should run but its event tap could not be created.
-    var needsRetry: Bool { wanted && !(port.map { CGEvent.tapIsEnabled(tap: $0) } ?? false) }
+    var isReady: Bool { !wanted || installed }
 
     private func install() {
-        if let port, CGEvent.tapIsEnabled(tap: port) { return }
+        if installed { return }
         remove()
         let mask: CGEventMask = (1 << CGEventType.otherMouseDown.rawValue) | (1 << CGEventType.otherMouseUp.rawValue)
             | (1 << CGEventType.leftMouseDown.rawValue) | (1 << CGEventType.rightMouseDown.rawValue)
@@ -126,7 +133,6 @@ final class MiddleScrollController {
             stop()
             swallowRelease = false
             guard isAllowed(at: event.location) else {
-                logger.info("middle scroll passed through: denied by lists, built-in deny or accessibility check")
                 return false
             }
             swallowRelease = true

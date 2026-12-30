@@ -59,6 +59,45 @@ enum WindowServer {
     }
 }
 
+/// A single monotonic deadline across all synchronous requests in one lookup.
+/// An AX call can still return late. Never start another one or use a late reply.
+struct AXScanBudget {
+    private let deadline: TimeInterval
+    private let cap: Float
+    private let now: () -> TimeInterval
+
+    init(seconds: TimeInterval, cap: Float, now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+        self.now = now
+        self.deadline = now() + seconds
+        self.cap = cap
+    }
+
+    // Zero resets AX to its default. Treat the final fraction of a millisecond
+    // as expired both when issuing a request and when accepting its reply.
+    private var availableTimeout: Float? {
+        let remaining = min(TimeInterval(cap), deadline - now())
+        guard !Task.isCancelled, remaining >= 0.001 else { return nil }
+        return Float(remaining)
+    }
+
+    var expired: Bool { availableTimeout == nil }
+
+    func request<T>(_ operation: (Float) -> T?) -> T? {
+        guard let remaining = availableTimeout else { return nil }
+        let result = operation(remaining)
+        return expired ? nil : result
+    }
+
+    func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+        request { timeout in
+            guard AXUIElementSetMessagingTimeout(element, timeout) == .success else { return nil }
+            var value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
+            return value
+        }
+    }
+}
+
 /// Accessibility handle for another app's window. Every call can fail or be
 /// slow (hung app), so callers always check results and a short messaging
 /// timeout is set.
@@ -71,44 +110,56 @@ struct AXWindow {
     /// Prefer the element under the cursor (robust while the window moves),
     /// fall back to matching the app's windows against the server frame.
     static func find(pid: pid_t, at cursor: CGPoint, matching frame: CGRect) -> AXWindow? {
-        let system = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(system, timeout)
-        var hit: AXUIElement?
-        if AXUIElementCopyElementAtPosition(system, Float(cursor.x), Float(cursor.y), &hit) == .success, let hit {
+        let budget = AXScanBudget(seconds: 0.25, cap: timeout)
+        // Setting a timeout on the system-wide object changes it for the entire process.
+        let app = AXUIElementCreateApplication(pid)
+        let hit: AXUIElement? = budget.request { remaining in
+            guard AXUIElementSetMessagingTimeout(app, remaining) == .success else { return nil }
+            var result: AXUIElement?
+            guard AXUIElementCopyElementAtPosition(app, Float(cursor.x), Float(cursor.y), &result) == .success
+            else { return nil }
+            return result
+        }
+        if let hit {
             var hitPid: pid_t = 0
-            AXUIElementGetPid(hit, &hitPid)
-            if hitPid == pid, let w = windowOf(hit) {
+            if AXUIElementGetPid(hit, &hitPid) == .success, hitPid == pid, let w = windowOf(hit, budget: budget) {
                 let candidate = AXWindow(element: w, pid: pid)
-                if let f = candidate.frame, Geometry.isNear(f, frame, tolerance: 2) { return candidate }
+                if let f = candidate.frame(using: budget), Geometry.isNear(f, frame, tolerance: 2) {
+                    return candidate.preparedForUse()
+                }
             }
         }
 
-        let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, timeout)
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
-              let windows = value as? [AXUIElement] else { return nil }
+        guard let windows = budget.attribute(app, kAXWindowsAttribute) as? [AXUIElement] else { return nil }
         var best: (AXWindow, CGFloat)?
         for el in windows.prefix(12) {
             let w = AXWindow(element: el, pid: pid)
             // A nil frame means the app timed out / cannot complete: stop asking it.
-            guard let f = w.frame else { break }
+            guard let f = w.frame(using: budget) else { return nil }
             guard Geometry.sizeNear(f.size, frame.size, tolerance: 2) else { continue }
             let score = abs(f.minX - frame.minX) + abs(f.minY - frame.minY)
             if score < (best?.1 ?? .infinity) { best = (w, score) }
         }
-        guard let b = best, b.1 < 400 else { return nil }
-        return b.0
+        guard !budget.expired, let b = best, b.1 < 400 else { return nil }
+        return b.0.preparedForUse()
     }
 
-    private static func windowOf(_ el: AXUIElement) -> AXUIElement? {
-        var role: CFTypeRef?
-        if AXUIElementCopyAttributeValue(el, kAXRoleAttribute as CFString, &role) == .success,
-           (role as? String) == (kAXWindowRole as String) { return el }
-        var winRef: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(el, kAXWindowAttribute as CFString, &winRef) == .success,
-              let win = winRef, CFGetTypeID(win) == AXUIElementGetTypeID() else { return nil }
+    // A short final read must not shorten the timeout for subsequent placement.
+    private func preparedForUse() -> AXWindow? {
+        AXUIElementSetMessagingTimeout(element, Self.timeout) == .success ? self : nil
+    }
+
+    private static func windowOf(_ el: AXUIElement, budget: AXScanBudget) -> AXUIElement? {
+        if (budget.attribute(el, kAXRoleAttribute) as? String) == (kAXWindowRole as String) { return el }
+        guard let win = budget.attribute(el, kAXWindowAttribute), CFGetTypeID(win) == AXUIElementGetTypeID()
+        else { return nil }
         return (win as! AXUIElement)
+    }
+
+    func frame(using budget: AXScanBudget) -> CGRect? {
+        guard let p = copyPoint(kAXPositionAttribute, budget: budget),
+              let s = copySize(kAXSizeAttribute, budget: budget) else { return nil }
+        return CGRect(origin: p, size: s)
     }
 
     // MARK: geometry
@@ -173,21 +224,25 @@ struct AXWindow {
         AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
     }
 
-    private func axValue(_ attr: String) -> AXValue? {
+    private func axValue(_ attr: String, budget: AXScanBudget?) -> AXValue? {
+        if let budget {
+            guard let ref = budget.attribute(element, attr), CFGetTypeID(ref) == AXValueGetTypeID() else { return nil }
+            return (ref as! AXValue)
+        }
         var raw: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attr as CFString, &raw) == .success,
               let ref = raw, CFGetTypeID(ref) == AXValueGetTypeID() else { return nil }
         return (ref as! AXValue)
     }
 
-    private func copyPoint(_ attr: String) -> CGPoint? {
-        guard let v = axValue(attr) else { return nil }
+    private func copyPoint(_ attr: String, budget: AXScanBudget? = nil) -> CGPoint? {
+        guard let v = axValue(attr, budget: budget) else { return nil }
         var p = CGPoint.zero
         return AXValueGetValue(v, .cgPoint, &p) ? p : nil
     }
 
-    private func copySize(_ attr: String) -> CGSize? {
-        guard let v = axValue(attr) else { return nil }
+    private func copySize(_ attr: String, budget: AXScanBudget? = nil) -> CGSize? {
+        guard let v = axValue(attr, budget: budget) else { return nil }
         var s = CGSize.zero
         return AXValueGetValue(v, .cgSize, &s) ? s : nil
     }

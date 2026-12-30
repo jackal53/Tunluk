@@ -36,20 +36,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             forName: OnboardingWindowController.finishedNotification, object: nil, queue: .main
         ) { [weak self] _ in self?.syncWithPermission() }
 
-        if Permissions.isTrusted {
-            if !OnboardingWindowController.shared.isNeeded {
-                drag.start()
-                keyboardTiling = KeyboardTilingController(settings: settings, drag: drag)
-                keyboardTiling?.start()
-                if keyboardTiling?.isInstalled == false { waitForTrust() }
-            }
-        } else {
-            // The welcome window explains and asks for the permission itself.
-            if !OnboardingWindowController.shared.isNeeded { PermissionHelper.shared.registerAccessibility() }
-            waitForTrust()
-        }
         middleScroll = MiddleScrollController(settings: settings)
-        menuBar.refresh()
+        middleScroll?.onEnablementChanged = { [weak self] in
+            self?.trustedRetries = 0
+            self?.syncWithPermission()
+        }
+        // The welcome window handles its own permission request.
+        if !Permissions.isTrusted && !OnboardingWindowController.shared.isNeeded {
+            PermissionHelper.shared.registerAccessibility()
+        }
+        syncWithPermission()
         logger.info("Tunluk launched, trusted=\(Permissions.isTrusted)")
         OnboardingWindowController.shared.showIfNeeded()
     }
@@ -57,19 +53,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func syncWithPermission() {
         if windowSwitcher == nil && !OnboardingWindowController.shared.isNeeded { windowSwitcher = WindowSwitcher() }
         windowSwitcher?.checkCommandTapHealth()
-        if Permissions.isTrusted {
+        let trusted = Permissions.isTrusted
+        middleScroll?.sync(trusted: trusted)
+        if trusted {
             if keyboardTiling == nil && !OnboardingWindowController.shared.isNeeded {
                 keyboardTiling = KeyboardTilingController(settings: settings, drag: drag)
             }
             keyboardTiling?.start()
-        } else {
-            keyboardTiling?.stop()
-        }
-        middleScroll?.sync()
-        if Permissions.isTrusted {
             if !drag.isRunning && !OnboardingWindowController.shared.isNeeded { drag.start() }
             // An event tap can fail right after a grant; retry for a while until everything is running.
-            let running = drag.isRunning && keyboardTiling?.isInstalled != false && middleScroll?.needsRetry != true
+            let running = drag.isRunning && keyboardTiling?.isInstalled == true && middleScroll?.isReady == true
             if OnboardingWindowController.shared.isNeeded || running || trustedRetries >= 20 {
                 trustTimer?.invalidate(); trustTimer = nil; trustedRetries = 0
             } else {
@@ -77,6 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 waitForTrust()
             }
         } else {
+            keyboardTiling?.stop()
             trustedRetries = 0
             drag.stop()
             waitForTrust()
@@ -84,7 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBar.refresh()
     }
 
-    /// Only runs while permission is missing.
+    /// Wait for permission, then retry failed installations for at most 20 ticks.
     private func waitForTrust() {
         guard trustTimer == nil else { return }
         let t = Timer(timeInterval: 1.5, repeats: true) { [weak self] _ in

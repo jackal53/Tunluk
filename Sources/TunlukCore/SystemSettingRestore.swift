@@ -33,9 +33,9 @@ public struct SettingRecord: Equatable {
     /// Last value Tunluk intended to write; nil means "key removed". Meaningful only if `writtenKnown`.
     public var written: SettingValue?
     public var writtenKnown: Bool
-    /// Values Tunluk may also have left in the key (nil = removed key), besides `written`: filled only when a
-    /// write failed with the key in an unknown state, so earlier Tunluk values stay recognisable at restore time
-    /// (A, failed B, failed C with the key still at A). Bounded, deduped, emptied by any verified write.
+    /// Only a successful, verified write can authorize automatic recovery.
+    public var verified = true
+    /// Historical guesses from 0.7.x are retained for compatibility, never as proof of ownership.
     public var acceptedWritten: [SettingValue?]
     public static let maxAccepted = 4
 
@@ -50,27 +50,30 @@ public struct SettingRecord: Equatable {
     /// Record to keep after a write attempt (`attempted`, saved beforehand) threw. `current` is the key re-read.
     public static func afterFailedWrite(previous: SettingRecord?, attempted: SettingRecord,
                                         current: SettingValue?) -> SettingRecord {
-        if let previous {
-            if previous.writtenKnown, current == previous.written { return previous }   // write had no effect
-            if current == attempted.written { return attempted }                          // write took effect (verified)
-            if !previous.writtenKnown { return previous }                                 // legacy: stays permissive
-            var both = attempted                                                           // unknown state: accept all of ours
-            var set: [SettingValue?] = []
-            for v in previous.acceptedWritten + [previous.written] where v != attempted.written && !set.contains(where: { $0 == v }) {
-                set.append(v)
-            }
-            both.acceptedWritten = Array(set.suffix(maxAccepted))
-            return both
+        if let previous, previous.verified, previous.writtenKnown, current == previous.written {
+            return previous
         }
-        return attempted
+        var pending = attempted
+        pending.verified = false
+        return pending
     }
 
-    /// Record to store BEFORE a write of `written` (nil = remove key). `before` is the value just read.
-    /// The original is captured once and kept across later writes, including nil writes.
+    /// Begin a new chain when an external edit superseded our last verified write.
     public static func next(existing: SettingRecord?, before: SettingValue?, written: SettingValue?) -> SettingRecord {
-        guard let existing else { return SettingRecord(original: before, written: written) }
-        return SettingRecord(original: existing.original, originalKnown: existing.originalKnown,
-                             written: written, writtenKnown: true)
+        guard let existing, existing.verified, existing.writtenKnown, existing.written == before else {
+            return SettingRecord(original: before, written: written)
+        }
+        return SettingRecord(original: existing.original, originalKnown: existing.originalKnown, written: written)
+    }
+
+    /// Call only after verifying the new value. Returning to a known original closes
+    /// the recovery chain even if the previous release could not prove ownership.
+    public func afterVerifiedWrite(_ id: SystemSettingID, previous: SettingRecord?, before: SettingValue?) -> SettingRecord? {
+        if let previous, previous.originalKnown, !previous.writtenKnown || previous.written == before {
+            let target = id == .tiledMargins && previous.original == nil ? .bool(true) : previous.original
+            if written == target { return nil }
+        }
+        return self
     }
 
     // MARK: text encoding ("absent", "on", "off", "n:<number>"); nil text = unknown
@@ -89,16 +92,17 @@ public struct SettingRecord: Equatable {
         case "absent": return .some(nil)
         case "on": return .some(.bool(true))
         case "off": return .some(.bool(false))
-        case let t? where t.hasPrefix("n:"): return Double(t.dropFirst(2)).map { .some(.number($0)) }
+        case let t? where t.hasPrefix("n:"): guard let n = Double(t.dropFirst(2)), n.isFinite else { return nil }; return .some(.number(n))
         default: return nil
         }
     }
 
-    public init(originalText: String?, writtenText: String?, acceptedWrittenText: String? = nil) {
+    public init(originalText: String?, writtenText: String?, acceptedWrittenText: String? = nil, verified: Bool = false) {
         let o = SettingRecord.decode(originalText), w = SettingRecord.decode(writtenText)
         let acc = (acceptedWrittenText ?? "").split(separator: ",").compactMap { SettingRecord.decode(String($0)) }
         self.init(original: o ?? nil, originalKnown: o != nil, written: w ?? nil, writtenKnown: w != nil,
                   acceptedWritten: Array(acc.suffix(SettingRecord.maxAccepted)))
+        self.verified = verified && acc.isEmpty
     }
 
     /// nil text = field unknown (key must not be stored).
@@ -129,6 +133,7 @@ public enum SettingRestoreOutcome: Equatable {
     case leftUserChanged
     /// Not enough recorded to restore safely; left alone.
     case leftUnverifiable
+    case keptByRequest
     /// Write failed. The record is kept; `manualCommand` is the Terminal command that does the restore by hand.
     case failed(reason: String, manualCommand: String)
 
@@ -136,41 +141,60 @@ public enum SettingRestoreOutcome: Equatable {
 }
 
 public enum SystemSettingRestore {
-    /// Reverts only settings whose current value is still the one Tunluk wrote.
-    public static func restore(_ id: SystemSettingID, store: SystemSettingStore) -> SettingRestoreOutcome {
-        guard let record = store.record(id) else { return .notTouchedByTunluk }
-        // Radius records from 0.7.x did not store the original; the old behaviour was to delete the key.
-        let original: SettingValue?
-        if record.originalKnown { original = record.original }
-        else if id == .cornerRadius { original = nil }
-        else { store.setRecord(id, nil); return .leftUnverifiable }
+    public struct Review: Equatable {
+        public let current: SettingValue?
+        public let target: SettingValue?
+        fileprivate let record: SettingRecord
+    }
 
-        // Target of the restore. Observed on a real Mac (owner-verified, not re-run by us): deleting
-        // EnableTiledWindowMargins does NOT bring the margins back, an explicit `true` does. So for margins an
-        // absent original means "write true". Radius keeps absent = delete the key.
-        let target: SettingValue? = (id == .tiledMargins && original == nil) ? .bool(true) : original
+    private static func valid(_ value: SettingValue?, for id: SystemSettingID) -> Bool {
+        switch (id, value) {
+        case (_, nil), (.tiledMargins, .bool?): return true
+        case (.cornerRadius, .number(let n)?): return n.isFinite
+        default: return false
+        }
+    }
 
-        let current = store.read(id)
-        if current == target {
-            // Nothing to write, whoever set it (Tunluk or the user): it is already the target.
+    /// An absent original margins key requires explicit true on the owner's Mac.
+    private static func snapshot(_ id: SystemSettingID, store: SystemSettingStore) -> Review? {
+        guard let record = store.record(id), record.originalKnown,
+              valid(record.original, for: id), valid(record.written, for: id) else { return nil }
+        let target = id == .tiledMargins && record.original == nil ? .bool(true) : record.original
+        return Review(current: store.read(id), target: target, record: record)
+    }
+
+    public static func candidate(_ id: SystemSettingID, store: SystemSettingStore) -> Review? {
+        guard let review = snapshot(id, store: store), review.current != review.target,
+              !review.record.writtenKnown || review.current == review.record.written else { return nil }
+        return review
+    }
+
+    public static func restore(_ id: SystemSettingID, store: SystemSettingStore,
+                               confirm: (Review) -> Bool? = { _ in nil }) -> SettingRestoreOutcome {
+        guard let review = snapshot(id, store: store) else {
+            return store.record(id) == nil ? .notTouchedByTunluk : .leftUnverifiable
+        }
+        if review.current == review.target {
             store.setRecord(id, nil)
             return .alreadyOriginal
         }
-        // A missing margins key behaves like margins off (deleting it does not bring them back), so when the
-        // target is an explicit `true`, an absent key is restored too, whoever removed it.
-        let absentMargins = id == .tiledMargins && target == .bool(true) && current == nil
-        let isOurs = current == record.written || record.acceptedWritten.contains { $0 == current } || absentMargins
-        if record.writtenKnown, !isOurs {
+        if review.record.writtenKnown && review.current != review.record.written {
             store.setRecord(id, nil)
             return .leftUserChanged
         }
+        let needsConsent = !review.record.verified || !review.record.writtenKnown || !review.record.acceptedWritten.isEmpty
+        if needsConsent {
+            guard let decision = confirm(review) else { return .leftUnverifiable }
+            if !decision { return .keptByRequest }
+        }
+        guard snapshot(id, store: store) == review else { return .leftUserChanged }
         do {
-            try store.write(id, target)
+            try store.write(id, review.target)
         } catch {
-            return .failed(reason: error.localizedDescription, manualCommand: id.manualCommand(for: target))
+            return .failed(reason: error.localizedDescription, manualCommand: id.manualCommand(for: review.target))
         }
         store.setRecord(id, nil)
-        return record.writtenKnown ? .restored : .restoredLegacy
+        return needsConsent ? .restoredLegacy : .restored
     }
 
     public static func restoreAll(store: SystemSettingStore) -> [(id: SystemSettingID, outcome: SettingRestoreOutcome)] {

@@ -32,6 +32,8 @@ jobs:
           xcodebuild -version
       - name: Build (release)
         run: swift build -c release
+      - name: Standalone regression tests
+        run: sh scripts/test_standalone.sh
       - name: Swift tests
         run: swift test
       - name: Security tests

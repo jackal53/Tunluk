@@ -70,6 +70,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         OnboardingVisibility.shared.visible = window.occlusionState.contains(.visible)
     }
     func windowWillClose(_ notification: Notification) {
+        PermissionHelper.shared.dismissOnboardingGuide()
         window?.contentViewController = nil
     }
 #if tunluk_dev
@@ -247,6 +248,7 @@ final class OnboardingVisibility: ObservableObject {
     @Published var doneAppeared = false
     @Published var trusted = Permissions.isTrusted
     @Published var limited = Permissions.isLimited
+    @Published var snapping = Settings.shared.enabled
     @Published var recording = false
     var trustedGrantTime: Date?
     var recordingGrantTime: Date?
@@ -269,6 +271,7 @@ final class OnboardingVisibility: ObservableObject {
         }
     }
     func refresh() {
+        if step == 7 && snapping != Settings.shared.enabled { snapping = Settings.shared.enabled }
         let newTrusted = Permissions.isTrusted
         let newLimited = Permissions.isLimited
         if limited != newLimited { limited = newLimited }
@@ -319,6 +322,7 @@ private struct OnboardingView: View {
         .font(BrandFont.text(13))
         .frame(width: 760, height: 592)
         .onChange(of: state.step) { step in
+            if !debug { PermissionHelper.shared.dismissOnboardingGuide() }
             if !debug && step >= 4 { UserDefaults.standard.set(step, forKey: OnboardingWindowController.stepKey) }
         }
         .ignoresSafeArea()
@@ -340,7 +344,7 @@ private struct OnboardingView: View {
                 if debug || reduceMotion { state.doneAppeared = true }
                 else { withAnimation(.spring(response: 0.45, dampingFraction: 0.6)) { state.doneAppeared = true } }
             } else { state.doneAppeared = false }
-            guard !debug, state.step == 4 || state.step == 5 else { return }
+            guard !debug, state.step == 4 || state.step == 5 || state.step == 7 else { return }
             while !Task.isCancelled {
                 state.refresh()
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
@@ -370,7 +374,7 @@ private struct OnboardingView: View {
                 VStack(spacing: 10) {
                     Button(L("Start", "Başla")) { next() }.buttonStyle(OnboardingPrimaryButton(color: blue))
                         .controlSize(.large).frame(width: 160).keyboardShortcut(.defaultAction)
-                    Button(L("Not now", "Şimdi değil")) { cancel() }.buttonStyle(.plain)
+                    Button(closeTitle) { cancel() }.buttonStyle(.plain)
                         .font(BrandFont.text(12)).foregroundStyle(.white.opacity(0.5))
                 }
                 .opacity(state.introFinished ? 1 : 0).allowsHitTesting(state.introFinished)
@@ -446,6 +450,13 @@ private struct OnboardingView: View {
                     LogoLineArt().stroke(Silver.base, lineWidth: 1).frame(width: 22, height: 22).accessibilityHidden(true)
                     Text("Tunluk").font(BrandFont.wordmark(13)).foregroundStyle(Silver.white)
                     Spacer()
+                    Picker("", selection: Binding(get: { language }, set: { AppLanguage.select($0) })) {
+                        Text("English").tag("en")
+                        Text("Türkçe").tag("tr")
+                        Text("简体中文").tag(AppLanguage.zhHans.rawValue)
+                    }
+                    .labelsHidden().frame(width: 114)
+                    .accessibilityLabel(Text(L("Language", "Dil", "语言")))
                     Button {
                         light.toggle()
                         OnboardingWindowController.shared.applyAppearance()
@@ -482,7 +493,9 @@ private struct OnboardingView: View {
                 VStack(spacing: 0) {
                     logoView(108).scaleEffect(0.84 + 0.16 * logoIn)
                         .blur(radius: 8 * (1 - logoIn)).opacity(logoIn)
-                    (Text(L("Welcome to ", "Welcome to ", "欢迎使用 ")).font(BrandFont.text(28, .medium)) + Text("Tunluk").font(BrandFont.wordmark(28)))
+                    (Text(L("Welcome to ", "", "欢迎使用 ")).font(BrandFont.text(28, .medium))
+                     + Text("Tunluk").font(BrandFont.wordmark(28))
+                     + Text(L("", "’a hoş geldin", "")).font(BrandFont.text(28, .medium)))
                         .foregroundStyle(Silver.title)
                         .padding(.leading, 6).padding(.top, 34)
                         .blur(radius: 5 * (1 - textIn)).offset(y: 6 * (1 - textIn)).opacity(textIn)
@@ -543,7 +556,9 @@ private struct OnboardingView: View {
                 RoundedRectangle(cornerRadius: 20).stroke(Silver.ink(dark: 0.55, light: 0.45), lineWidth: 1)
                 RoundedRectangle(cornerRadius: 27).stroke(Silver.base.opacity(0.14 + 0.05 * sin(time * 2.2)), lineWidth: 1)
                     .padding(-8)
-                if state.step == 7 {
+                if state.step == 7 && (needsAccess || Permissions.scopeUnavailable || !state.snapping) {
+                    Image(systemName: "info.circle").font(BrandFont.text(32)).foregroundStyle(Silver.base)
+                } else if state.step == 7 {
                     Color.clear.frame(width: 64, height: 64).overlay(
                         Circle().stroke(Silver.base.opacity(0.4 * (1 - Motion.smooth(time, 0.7, 0.85))), lineWidth: 1)
                             .frame(width: 40 + 80 * Motion.smooth(time, 0.45, 0.9),
@@ -559,7 +574,7 @@ private struct OnboardingView: View {
             }.frame(width: 64, height: 64).padding(.bottom, 16).accessibilityHidden(true)
             Text(["", "", "", "", PermissionCopy.modern ? L("Window control", "Pencere denetimi", "窗口控制") : L("Accessibility permission", "Erişilebilirlik izni"),
                   L("Window previews", "Pencere önizlemeleri", "窗口预览"),
-                  L("Choose your preferences", "Tercihlerini belirle"), L("You’re ready!", "Hazırsın!")][clamped: state.step])
+                  L("Choose your preferences", "Tercihlerini belirle"), L("Setup summary", "Kurulum özeti", "设置概要")][clamped: state.step])
                 .font(BrandFont.text(28, .medium)).tracking(-0.4).foregroundStyle(Silver.white)
                 .blur(radius: 6 * (1 - Motion.smooth(time, 0.12, 0.45)))
                 .offset(y: 8 * (1 - Motion.smooth(time, 0.12, 0.45)))
@@ -570,8 +585,8 @@ private struct OnboardingView: View {
                   L("Screen access is optional. Skip to use app icons instead of previews. Tunluk doesn’t capture audio.",
                     "Ekran izni isteğe bağlı. Atlarsan önizlemeler yerine uygulama simgeleri görünür. Tunluk ses kaydetmez.",
                     "屏幕权限可选。跳过后将显示 App 图标。Tunluk 不录音。"),
-                  L("You can change these later in Settings.", "Bunları daha sonra Ayarlar’dan değiştirebilirsin."),
-                  L("Tunluk is running in the background. Try dragging a window to the edge of the screen.", "Tunluk arka planda çalışıyor. Bir pencereyi ekranın kenarına sürükleyerek dene.")][clamped: state.step])
+                  L("Changes are saved immediately, even if you close setup.", "Kurulumu kapatsan da değişikliklerin anında kaydedilir.", "更改会立即保存，即使关闭设置也会保留。"),
+                  summaryText][clamped: state.step])
                 .font(BrandFont.text(14)).foregroundStyle(Silver.mid)
                 .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: 510).padding(.top, 9)
@@ -585,13 +600,13 @@ private struct OnboardingView: View {
         if state.step == 4 {
             permissionCard(state.trusted || state.limited || simulatedGranted, PermissionCopy.controlTitle,
                            grantAge: renderTime == nil ? state.trustedGrantTime.map { Date().timeIntervalSince($0) } : time - 0.8) {
-                Permissions.openAccessibilitySettings()
+                PermissionHelper.shared.request(.accessibility, fromOnboarding: true)
                 state.refresh()
             }
         } else if state.step == 5 {
             permissionCard(state.recording || simulatedGranted, PermissionCopy.screenTitle,
                            grantAge: renderTime == nil ? state.recordingGrantTime.map { Date().timeIntervalSince($0) } : time - 0.8) {
-                PermissionHelper.shared.request(.screenRecording)
+                PermissionHelper.shared.request(.screenRecording, fromOnboarding: true)
                 state.refresh()
             }
         } else if state.step == 6 {
@@ -620,6 +635,12 @@ private struct OnboardingView: View {
                 Text(L("Click this menu bar icon for settings", "Ayarlar için menü çubuğunda bu simgeye tıkla")).font(BrandFont.text(13, .medium)).foregroundStyle(Silver.white)
             }
             .padding(17).modifier(SilverCard())
+            if needsAccess || state.limited || Permissions.scopeUnavailable {
+                Button(accessTitle) {
+                    PermissionHelper.shared.request(.accessibility, fromOnboarding: true)
+                    state.refresh()
+                }.buttonStyle(OnboardingOutlineButton()).padding(.top, 12)
+            }
         }
     }
     private func permissionCard(_ allowed: Bool, _ title: String, grantAge: Double?,
@@ -647,7 +668,7 @@ private struct OnboardingView: View {
                     .font(BrandFont.text(10)).foregroundStyle(Silver.base)
             }
             Spacer()
-            if !allowed || manage || limited {
+            if !allowed || manage || limited || (state.step == 4 && Permissions.scopeUnavailable) {
                 Button(actionTitle, action: action)
                     .fixedSize()
                     .buttonStyle(OnboardingOutlineButton())
@@ -655,7 +676,39 @@ private struct OnboardingView: View {
         }
         .frame(width: 480).padding(20).modifier(SilverCard())
     }
+    private var closeTitle: String {
+        L("Close setup", "Kurulumu kapat", "关闭设置")
+    }
+    private var needsAccess: Bool { !state.trusted && !state.limited && !simulatedGranted }
+    private var accessTitle: String {
+        if needsAccess { return L("Grant permission", "İzin ver", "授予权限") }
+        return Permissions.scopeUnavailable ? PermissionCopy.settings : L("Manage", "Yönet", "管理")
+    }
+    private var summaryText: String {
+        let access: String
+        if needsAccess {
+            access = L("Snapping requires Accessibility permission.", "Pencere yerleştirme için Erişilebilirlik izni gerekiyor.", "窗口贴靠需要辅助功能权限。")
+        } else if Permissions.scopeUnavailable {
+            access = L("We couldn’t verify which apps Tunluk can control.", "Hangi uygulamalara izin verildiğini doğrulayamadık.", "无法确认 Tunluk 可以控制哪些 App。")
+        } else if state.limited {
+            access = PermissionCopy.limited
+        } else {
+            access = ""
+        }
+        if !state.snapping {
+            let path = L("Turn on Drag to snap in Settings → Snapping.", "Ayarlar → Yerleştirme’den Sürükleyerek yerleştirme’yi aç.", "请在“设置 → 窗口贴靠”中打开拖移贴靠。")
+            return access.isEmpty ? path : access + "\n" + path
+        }
+        if needsAccess || Permissions.scopeUnavailable { return access }
+        if state.limited {
+            return L("After setup closes, drag a window from an allowed app to the screen edge.", "Kurulum kapandıktan sonra izin verdiğin bir uygulamanın penceresini ekran kenarına sürükle.", "设置关闭后，将已授权 App 的窗口拖到屏幕边缘。")
+        }
+        return L("After setup closes, drag a window to the screen edge.", "Kurulum kapandıktan sonra bir pencereyi ekran kenarına sürükle.", "设置关闭后，将窗口拖到屏幕边缘。")
+    }
     private var nextTitle: String {
+        if state.step == 7 && needsAccess {
+            return L("Finish without permission", "İzin vermeden bitir", "不授权并完成")
+        }
         if state.step == 7 { return L("Finish", "Bitir", "完成") }
         if !simulatedGranted && ((state.step == 4 && !state.trusted && !state.limited)
                                 || (state.step == 5 && !state.recording)) {
@@ -681,10 +734,11 @@ private struct OnboardingView: View {
                     }
                 }
                 Spacer()
-                Button(L("Cancel", "Vazgeç")) { cancel() }.buttonStyle(OnboardingTextButton())
+                if state.step < 7 {
+                    Button(closeTitle) { cancel() }.buttonStyle(OnboardingTextButton())
+                }
                 Button(L("Back", "Geri")) { state.direction = -1; withAnimation(reduceMotion ? nil : .spring(response: 0.58, dampingFraction: 0.83)) { state.step = Self.setupSteps.last(where: { $0 < state.step }) ?? 4 } }
                     .buttonStyle(OnboardingTextButton())
-                    // Keeps its slot on the first page so Cancel and Next never move.
                     .opacity(state.step > 4 ? 1 : 0).disabled(state.step <= 4).accessibilityHidden(state.step <= 4)
                 Button(nextTitle) { next() }
                     .buttonStyle(OnboardingPrimaryButton(color: Silver.white, minWidth: 104)).keyboardShortcut(.defaultAction)
@@ -700,8 +754,17 @@ private struct OnboardingView: View {
     /// Leave setup; it can be reopened from the menu bar (L("Welcome Screen…", "Hoş geldin ekranı…")).
     private func cancel() { if !debug { OnboardingWindowController.shared.close() } }
     private func next() {
-        if state.step == 7 { if !state.welcome { state.welcomeStart = Date(); state.welcome = true } }
-        else { state.direction = 1; withAnimation(reduceMotion ? nil : .spring(response: 0.58, dampingFraction: 0.83)) { state.step = Self.setupSteps.first(where: { $0 > state.step }) ?? 7 } }
+        if state.step == 7 {
+            guard !state.welcome else { return }
+            if !debug { PermissionHelper.shared.dismissOnboardingGuide() }
+            state.welcomeStart = Date()
+            state.welcome = true
+        } else {
+            state.direction = 1
+            withAnimation(reduceMotion ? nil : .spring(response: 0.58, dampingFraction: 0.83)) {
+                state.step = Self.setupSteps.first(where: { $0 > state.step }) ?? 7
+            }
+        }
     }
     @ViewBuilder private func logoView(_ size: CGFloat) -> some View {
         logoImage(size).accessibilityHidden(true)

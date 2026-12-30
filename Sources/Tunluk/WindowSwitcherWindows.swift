@@ -33,12 +33,26 @@ enum SwitchWindowCatalog {
         return app.activationPolicy == .regular
     }
 
-    private static func ownTitledWindow(_ item: [String: Any], ownPID: pid_t,
-                                        onScreenIDs: Set<CGWindowID>) -> (WindowInfo, String)? {
-        guard let info = WindowInfo(item), info.pid == ownPID, info.layer == 0,
-              onScreenIDs.contains(info.id), info.bounds.width >= 200, info.bounds.height >= 100,
+    // Keep icons only for this scan. Cache missing icons too.
+    private struct ScanIcons {
+        private var values: [pid_t: NSImage?] = [:]
+
+        mutating func icon(for app: NSRunningApplication) -> NSImage? {
+            let pid = app.processIdentifier
+            if let cached = values[pid] { return cached }
+            let icon = app.icon
+            values.updateValue(icon, forKey: pid)
+            return icon
+        }
+    }
+
+    private static func ownTitledWindow(_ item: [String: Any], info: WindowInfo,
+                                        index: Int, icons: inout ScanIcons) -> SwitchWindow? {
+        guard info.layer == 0, info.bounds.width >= 200, info.bounds.height >= 100,
               let title = item[kCGWindowName as String] as? String, !title.isEmpty else { return nil }
-        return (info, title)
+        return SwitchWindow(id: info.id, pid: info.pid, title: title, appName: "Tunluk",
+                            frame: info.bounds, minimized: false, hidden: false, otherSpace: false,
+                            zOrder: index, element: nil, icon: icons.icon(for: .current))
     }
 
     private static func frameMatches(_ lhs: CGRect, _ rhs: CGRect) -> Bool {
@@ -53,25 +67,29 @@ enum SwitchWindowCatalog {
         let apps = Dictionary(catalogApplications
             .filter { eligible($0) && $0.processIdentifier > 0 && $0.processIdentifier != ownPID }
             .map { ($0.processIdentifier, $0) }, uniquingKeysWith: { first, _ in first })
-        let onScreenIDs = Set(raw.compactMap { WindowInfo($0)?.id })
+        var icons = ScanIcons()
+        var ownWindows: [SwitchWindow] = []
         var windows = raw.enumerated().compactMap { index, item -> SwitchWindow? in
-            guard let info = WindowInfo(item), info.pid != ownPID, info.layer == 0,
+            guard let info = WindowInfo(item) else { return nil }
+            if info.pid == ownPID {
+                if let window = ownTitledWindow(item, info: info, index: index, icons: &icons) {
+                    ownWindows.append(window)
+                }
+                return nil
+            }
+            guard info.layer == 0,
                   info.bounds.width >= 80, info.bounds.height >= 60,
                   (item[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1 > 0,
                   let app = apps[info.pid] else { return nil }
+            let name = app.localizedName
             return SwitchWindow(id: info.id, pid: info.pid,
                                 title: (item[kCGWindowName as String] as? String).flatMap { $0.isEmpty ? nil : $0 }
-                                    ?? app.localizedName ?? L("Window", "Pencere"),
-                                appName: app.localizedName ?? L("App", "Uygulama"), frame: info.bounds,
+                                    ?? name ?? L("Window", "Pencere"),
+                                appName: name ?? L("App", "Uygulama"), frame: info.bounds,
                                 minimized: false, hidden: app.isHidden, otherSpace: false, zOrder: index,
-                                element: nil, icon: app.icon)
+                                element: nil, icon: icons.icon(for: app))
         }
-        for (index, item) in raw.enumerated() {
-            guard let (info, title) = ownTitledWindow(item, ownPID: ownPID, onScreenIDs: onScreenIDs) else { continue }
-            windows.append(SwitchWindow(id: info.id, pid: ownPID, title: title, appName: "Tunluk",
-                                        frame: info.bounds, minimized: false, hidden: false, otherSpace: false,
-                                        zOrder: index, element: nil, icon: NSRunningApplication.current.icon))
-        }
+        windows.append(contentsOf: ownWindows)
         return applyFilters(windows)
     }
 
@@ -117,6 +135,7 @@ enum SwitchWindowCatalog {
             eligible($0) && $0.processIdentifier > 0 && $0.processIdentifier != ownPID
         }
         let appByPID = Dictionary(apps.map { ($0.processIdentifier, $0) }, uniquingKeysWith: { first, _ in first })
+        var icons = ScanIcons()
         var result: [SwitchWindow] = []
         var usedIDs = Set<CGWindowID>()
         // Under the AX time budget, ask the apps with front-most on-screen windows first so a
@@ -126,7 +145,7 @@ enum SwitchWindowCatalog {
             frontRank[info.pid] = min(frontRank[info.pid] ?? .max, index)
         }
         let prioritized = apps.sorted { (frontRank[$0.processIdentifier] ?? .max) < (frontRank[$1.processIdentifier] ?? .max) }
-        let deadline = ProcessInfo.processInfo.systemUptime + 0.4
+        let budget = AXScanBudget(seconds: 0.4, cap: 0.15)
         // Apps whose AX window list was read completely: AX already lists every real window
         // of theirs on the current Space, so extra on-screen CG windows are helper surfaces
         // (fullscreen toolbars, bubbles, popups) and must not become cards.
@@ -135,40 +154,33 @@ enum SwitchWindowCatalog {
         var axNonStandardFrames: [pid_t: [CGRect]] = [:]
         for app in prioritized {
             if Task.isCancelled { return [] }
-            if ProcessInfo.processInfo.systemUptime >= deadline { break }
+            if budget.expired { break }
             let pid = app.processIdentifier
             let axApp = AXUIElementCreateApplication(pid)
-            AXUIElementSetMessagingTimeout(axApp, 0.15)
-            var value: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &value) == .success,
-                  let windows = value as? [AXUIElement] else { continue }
+            guard let windows = budget.attribute(axApp, kAXWindowsAttribute) as? [AXUIElement] else { continue }
             var complete = true
             defer { if complete { axCompletePIDs.insert(pid) } }
             for element in windows {
                 if Task.isCancelled { return [] }
-                if ProcessInfo.processInfo.systemUptime >= deadline { complete = false; break }
-                AXUIElementSetMessagingTimeout(element, 0.15)
-                var role: CFTypeRef?
-                guard AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role) == .success,
-                      let roleName = role as? String else { complete = false; continue }
+                if budget.expired { complete = false; break }
+                guard let roleName = budget.attribute(element, kAXRoleAttribute) as? String
+                else { complete = false; continue }
                 guard roleName == (kAXWindowRole as String) else { continue }
-                var subrole: CFTypeRef?
-                guard AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subrole) == .success,
-                      let subroleName = subrole as? String else { complete = false; continue }
+                guard let subroleName = budget.attribute(element, kAXSubroleAttribute) as? String
+                else { complete = false; continue }
                 let ax = AXWindow(element: element, pid: pid)
-                guard let frame = ax.frame else { complete = false; continue }
+                guard let frame = ax.frame(using: budget) else { complete = false; continue }
                 if subroleName != (kAXStandardWindowSubrole as String) && subroleName != "AXDialog" {
                     axNonStandardFrames[pid, default: []].append(frame)
                     continue
                 }
                 guard frame.width >= 80, frame.height >= 60 else { continue }
+                let title = (budget.attribute(element, kAXTitleAttribute) as? String) ?? ""
+                let minimized = (budget.attribute(element, kAXMinimizedAttribute) as? Bool) ?? false
+                guard !budget.expired else { complete = false; break }
+                // Cards outlive the scan. Restore the normal timeout before handing one off.
+                guard AXUIElementSetMessagingTimeout(element, 0.15) == .success else { complete = false; continue }
                 axCardFrames[pid, default: []].append(frame)
-                var titleValue: CFTypeRef?
-                _ = AXUIElementCopyAttributeValue(element, kAXTitleAttribute as CFString, &titleValue)
-                let title = (titleValue as? String) ?? ""
-                var minValue: CFTypeRef?
-                _ = AXUIElementCopyAttributeValue(element, kAXMinimizedAttribute as CFString, &minValue)
-                let minimized = (minValue as? Bool) ?? false
                 // Prefer on-screen CG windows: off-screen helpers of the same app often share the
                 // frame and would otherwise make the match ambiguous (duplicate cards).
                 let allCandidates = visible.filter { $0.0.pid == pid && !usedIDs.contains($0.0.id) }
@@ -203,7 +215,7 @@ enum SwitchWindowCatalog {
                                            minimized: minimized, hidden: app.isHidden,
                                            otherSpace: !minimized && !app.isHidden && matched != nil && !onScreenIDs.contains(id),
                                            zOrder: onScreenIDs.contains(id) ? matched?.1 : nil,
-                                           element: element, icon: app.icon))
+                                           element: element, icon: icons.icon(for: app)))
             }
         }
         // .optionAll can expose windows from other Spaces even when kAXWindowsAttribute does not.
@@ -254,35 +266,40 @@ enum SwitchWindowCatalog {
                                        minimized: false, hidden: app.isHidden,
                                        otherSpace: !onScreen,
                                        zOrder: onScreen ? index : nil,
-                                       element: nil, icon: app.icon))
+                                       element: nil, icon: icons.icon(for: app)))
         }
         if forAssist { return result }
         // Tunluk's own titled windows (Settings): not reachable through AX from our own
         // process without risking a self-deadlock, so take them straight from the CG list.
         for (index, item) in raw.enumerated() {
-            guard let (info, title) = ownTitledWindow(item, ownPID: ownPID, onScreenIDs: onScreenIDs) else { continue }
-            result.append(SwitchWindow(id: info.id, pid: ownPID, title: title, appName: "Tunluk",
-                                       frame: info.bounds, minimized: false, hidden: false, otherSpace: false,
-                                       zOrder: index, element: nil, icon: NSRunningApplication.current.icon))
+            guard let info = WindowInfo(item), info.pid == ownPID, onScreenIDs.contains(info.id),
+                  let window = ownTitledWindow(item, info: info, index: index, icons: &icons) else { continue }
+            result.append(window)
         }
         return applyFilters(result)
     }
 
     static func focusedWindowFrame(of pid: pid_t) -> CGRect? {
         let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, 0.15)
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &value) == .success,
-              let element = value, CFGetTypeID(element) == AXUIElementGetTypeID() else { return nil }
-        let window = AXWindow(element: element as! AXUIElement, pid: pid)
-        return window.frame
+        let budget = AXScanBudget(seconds: 0.15, cap: 0.15)
+        guard let element = budget.attribute(app, kAXFocusedWindowAttribute),
+              CFGetTypeID(element) == AXUIElementGetTypeID() else { return nil }
+        return AXWindow(element: element as! AXUIElement, pid: pid).frame(using: budget)
     }
 
-    static func activate(_ window: SwitchWindow) {
+    static func activate(_ window: SwitchWindow, isCurrent: @escaping () -> Bool = { true }) {
+        func live() -> Bool {
+            guard isCurrent() else { return false }
+            if window.id >= 0xF0000000 { return window.element != nil }
+            guard let info = WindowServer.info(window.id) else { return false }
+            return info.id == window.id && info.pid == window.pid
+        }
+        guard live() else { return }
         if window.pid == ProcessInfo.processInfo.processIdentifier {
             DispatchQueue.main.async {
+                guard live(), let target = NSApp.windows.first(where: { $0.windowNumber == Int(window.id) }) else { return }
                 NSApp.activate(ignoringOtherApps: true)
-                NSApp.windows.first { $0.windowNumber == Int(window.id) }?.makeKeyAndOrderFront(nil)
+                target.makeKeyAndOrderFront(nil)
             }
             return
         }
@@ -294,24 +311,12 @@ enum SwitchWindowCatalog {
             // A dead/closed window: skip the rest instead of paying every timeout.
             var probe: CFTypeRef?
             let state = AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &probe)
-            if state == .cannotComplete || state == .notImplemented {
-                // Hung / non-AX app: do not stack five more timeouts on the activation queue.
-                NSRunningApplication(processIdentifier: window.pid)?.activate()
-                return
-            }
-            if state == .invalidUIElement {
-                // Cached element died (window re-created): look it up again by frame.
-                let point = CGPoint(x: window.frame.midX, y: window.frame.midY)
-                if let fresh = AXWindow.find(pid: window.pid, at: point, matching: window.frame)?.element,
-                   !CFEqual(fresh, element) {
-                    activate(SwitchWindow(id: window.id, pid: window.pid, title: window.title, appName: window.appName,
-                                          frame: window.frame, minimized: window.minimized, hidden: false,
-                                          otherSpace: window.otherSpace, zOrder: window.zOrder,
-                                          element: fresh, icon: window.icon))
-                } else {
-                    NSRunningApplication(processIdentifier: window.pid)?.activate()
-                }
-                return
+            // Never substitute a similarly sized neighbour for a closed window.
+            guard state == .success, live() else { return }
+            if window.element == nil {
+                guard let frame = AXWindow(element: element, pid: window.pid).frame,
+                      let info = WindowServer.info(window.id), info.pid == window.pid,
+                      Geometry.isNear(frame, info.bounds), isCurrent() else { return }
             }
             if window.minimized {
                 _ = AXUIElementSetAttributeValue(element, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
@@ -321,12 +326,17 @@ enum SwitchWindowCatalog {
             // browser window on another display) comes forward too.
             let app = AXUIElementCreateApplication(window.pid)
             AXUIElementSetMessagingTimeout(app, 0.15)
+            guard isCurrent() else { return }
             _ = AXUIElementSetAttributeValue(element, kAXMainAttribute as CFString, kCFBooleanTrue)
+            guard isCurrent() else { return }
             _ = AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            guard isCurrent() else { return }
             _ = AXUIElementSetAttributeValue(app, kAXFocusedWindowAttribute as CFString, element)
+            guard isCurrent() else { return }
             _ = AXUIElementPerformAction(element, kAXRaiseAction as CFString)
             // Bring forward ONLY the chosen (now front) window. Setting AXFrontmost or a plain
             // app activation raises every window of the app (e.g. both windows of a browser).
+            guard live() else { return }
             if !TunlukFrontWindowOnly(window.pid) {
                 if #available(macOS 14, *) {
                     NSRunningApplication(processIdentifier: window.pid)?.activate()
@@ -337,10 +347,13 @@ enum SwitchWindowCatalog {
             // Activation is asynchronous: re-assert focus and raise once it has settled, in case
             // the app brought its previous key window back.
             DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.05) {
+                guard live(), AXIsProcessTrusted() else { return }
                 _ = AXUIElementSetAttributeValue(app, kAXFocusedWindowAttribute as CFString, element)
+                guard isCurrent() else { return }
                 _ = AXUIElementPerformAction(element, kAXRaiseAction as CFString)
             }
         } else {
+            guard live() else { return }
             // CG-only (other Space / not exposed to AX) windows have no public AX identity.
             // `activate()` from a background app is often ignored since macOS 14, so ask
             // through AX to make the app frontmost and send it a "reopen" via openApplication,
@@ -348,12 +361,13 @@ enum SwitchWindowCatalog {
             let app = AXUIElementCreateApplication(window.pid)
             AXUIElementSetMessagingTimeout(app, 0.25)
             _ = AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+            guard live() else { return }
             if let running = NSRunningApplication(processIdentifier: window.pid) {
                 if let url = running.bundleURL {
                     let config = NSWorkspace.OpenConfiguration()
                     config.activates = true
                     NSWorkspace.shared.openApplication(at: url, configuration: config) { _, error in
-                        if let error { logger.error("switcher reopen failed: \(error.localizedDescription)") }
+                        if error != nil { logger.error("switcher reopen failed") }
                     }
                 } else if #available(macOS 14, *) {
                     running.activate()

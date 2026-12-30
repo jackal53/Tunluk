@@ -36,7 +36,12 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     override func observeValue(forKeyPath keyPath: String?, of object: Any?,
                                change: [NSKeyValueChangeKey: Any]?, context: UnsafeMutableRawPointer?) {
-        if let keyPath, Self.observedKeys.contains(keyPath) { DispatchQueue.main.async { [weak self] in self?.refresh() } }
+        if let keyPath, Self.observedKeys.contains(keyPath) {
+            DispatchQueue.main.async { [weak self] in
+                self?.refresh()
+                NotificationCenter.default.post(name: .placementActivityChanged, object: nil)
+            }
+        }
         else { super.observeValue(forKeyPath: keyPath, of: object, change: change, context: context) }
     }
 
@@ -138,7 +143,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let pauseSep = NSMenuItem.separator()
         menu.addItem(pauseSep)
         pauseSeparator = pauseSep
-        let pauseItem = NSMenuItem(title: L("Pause", "Duraklat"), action: nil, keyEquivalent: "")
+        let pauseItem = NSMenuItem(title: L("Pause snapping and scrolling", "Yerleştirme ve kaydırmayı duraklat", "暂停贴靠和滚动"), action: nil, keyEquivalent: "")
         pauseItem.image = Self.symbol("pause.circle")
         let pauseMenu = NSMenu()
         pauseMenu.autoenablesItems = false
@@ -146,7 +151,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         pauseMenu.addItem(item(L("Until tomorrow", "Yarına kadar"), #selector(pauseUntilTomorrow)))
         pauseItem.submenu = pauseMenu
         menu.addItem(pauseItem); activeOnlyItems.append(pauseItem)
-        let resume = item(L("Resume now", "Şimdi devam et"), #selector(resumeNow), symbol: "play.circle")
+        let resume = item(L("Resume snapping and scrolling", "Yerleştirme ve kaydırmayı sürdür", "恢复贴靠和滚动"), #selector(resumeNow), symbol: "play.circle")
         resume.isEnabled = trusted
         menu.addItem(resume); inactiveOnlyItems.append(resume)
 
@@ -341,7 +346,7 @@ final class StatusHeaderView: NSView {
         toggle.autoresizingMask = [.minXMargin]
         toggle.target = self
         toggle.action = #selector(flipped)
-        toggle.setAccessibilityLabel(L("Enable Tunluk", "Tunluk’u etkinleştir"))
+        toggle.setAccessibilityLabel(L("Enable snapping and allow scrolling", "Yerleştirmeyi aç ve kaydırmaya izin ver", "启用贴靠并允许滚动"))
         addSubview(toggle)
 
         update(status: MenuState.status(enabled: Settings.shared.enabled, pausedUntil: Settings.shared.pausedUntil, now: Date()),
@@ -366,6 +371,10 @@ final class StatusHeaderView: NSView {
                                                          .baselineOffset: 0.5])
         }
         let text = NSMutableAttributedString()
+        if !trusted {
+            text.append(dot(.systemOrange))
+            text.append(NSAttributedString(string: " " + L("Permission needed", "İzin gerekli", "需要权限"), attributes: secondary))
+        } else {
         switch status {
         case .active:
             text.append(NSAttributedString(string: "\(version) · ", attributes: secondary))
@@ -388,7 +397,13 @@ final class StatusHeaderView: NSView {
             text.append(dot(.tertiaryLabelColor))
             text.append(NSAttributedString(string: " " + L("Off", "Kapalı"), attributes: secondary))
         }
+        }
         sub.attributedStringValue = text
         setAccessibilityLabel("Tunluk, " + text.string.replacingOccurrences(of: "●", with: "").trimmingCharacters(in: .whitespaces))
     }
+}
+
+
+extension Notification.Name {
+    static let placementActivityChanged = Notification.Name("Tunluk.placementActivityChanged")
 }
