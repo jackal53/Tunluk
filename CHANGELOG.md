@@ -1,25 +1,39 @@
 # Changelog
 
-## 0.8.0 (build 60) — Unreleased local candidate
+## 0.8.0 (build 65) — 2026-12-31
 
-- Size the switcher before presentation and reuse the current search results during selection.
-- Read each app icon once per scan and skip redundant thumbnail lookups.
-- Stop superseded preview requests, release expired capture metadata and monitor permission loss while collecting windows.
-- Physical frame pacing and leak attribution remain under investigation.
+**Setup and controls**
 
-## 0.8.0 (build 59) — Unreleased local candidate
+- Setup now ends with a summary of what is enabled and which apps Tunluk can control, with a clear "Finish without permission" choice.
+- The menu bar pause command now says that it pauses snapping and scrolling, and Settings explains when and why they are off.
+- The Excluded Apps page now shows when an exclusion suspends an app's "Always on" scrolling rule.
+- Switches that are off are easier to see in the light theme, and setup now uses the same switches as Settings.
 
-- Window lookups and switcher scans stop issuing requests after their time budgets. A late macOS reply can still delay completion.
-- Each thumbnail cache evicts the oldest entries to stay within 48 MiB of estimated image storage. This excludes temporary captures, the selected overlay and other app memory.
-- The switcher settings identify failed shortcut registrations and offer a retry. A working direction remains available.
+**Window switcher and snap assist**
 
-### Built-in display — local measurement
+- Choosing a minimized window now waits for macOS to restore it before raising it.
+- If a switcher shortcut cannot be registered, Settings says which direction is affected and offers Retry.
+- The switcher does less repeated work while you search and select.
+- Thumbnail storage is capped at 48 MiB. Tunluk discards stale capture requests and removes cached previews when it detects that a window no longer allows capture or its sharing status is unknown.
+- The switcher displays confirmed windows while checking untitled windows, reducing duplicate Safari cards on first use.
+- When several windows look alike, Tunluk checks which one moved to the front. Clicking a card or choosing it with VoiceOver preserves that choice while the list loads.
+- Control+Option shortcuts pass through switcher search so VoiceOver can use them.
+- Switcher and snap assist cards now have accessibility labels and actions for VoiceOver.
 
-One Command+Tab trial on the built-in display yielded 650 matched frames. The p99 interval between consecutive frame lifetime endpoints was 16.67 ms. Instruments flagged five hitches, four within the first second. The slowest interval was 100 ms. This is a single run under profiling and disk pressure.
+**Resizing, tiling and scrolling**
 
-### 165 Hz hardware validation — pending
+- Linked resizing skips further updates to an unresponsive app after a timeout.
+- The keyboard listener for tiling runs only while the option is on.
+- Updated how middle-button scrolling calculates acceleration and direction changes.
 
-A 165 Hz external display was detected during the build 58 baseline. That observation does not establish frame pacing. Before claiming 165 Hz support, measure delivered scroll frames, stalls and direction changes on physical hardware with this candidate. Keep synthetic input results separate.
+**macOS settings and uninstall**
+
+- Restoring the macOS settings that Tunluk changed now checks the result, and asks first when it cannot confirm that Tunluk made the change.
+- Uninstall checks that the app reached the Trash before removing settings, reports anything it could not remove, and resets the permissions Tunluk used.
+
+**Packaging**
+
+- The GPLv3 license is included inside the app.
 
 ## 0.7.12 — Permissions on macOS 27.3
 

@@ -31,9 +31,7 @@ final class MiddleScrollController {
     private var cadence = MiddleScrollLogic.Cadence(fps: 120)
     private var lastTick: TimeInterval = 0
     private var pressedAt: TimeInterval = 0
-    /// Seconds the pointer has stayed away on the same side; drives the speed-up.
-    private var held: Double = 0
-    private var heading: CGFloat = 0
+    private var ramp = MiddleScrollLogic.VerticalRamp()
     private var marker: NSPanel?
     private let markerView = MiddleScrollMarkerView()
 
@@ -109,7 +107,12 @@ final class MiddleScrollController {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             // The release may have been missed; never keep scrolling on our own.
             stop()
-            if let port { CGEvent.tapEnable(tap: port, enable: true) }
+            if !InputTapPolicy.mayReenable(trusted: Permissions.isTrusted) {
+                remove()
+                DispatchQueue.main.async { [weak self] in self?.onEnablementChanged?() }
+            } else if let port {
+                CGEvent.tapEnable(tap: port, enable: true)
+            }
             return false
         }
         // Any other click ends the scrolling and goes through untouched.
@@ -308,8 +311,7 @@ final class MiddleScrollController {
         pressed = nil
         velocity = .zero
         remainder = .zero
-        held = 0
-        heading = 0
+        ramp = MiddleScrollLogic.VerticalRamp()
         hideMarker()
     }
 
@@ -328,13 +330,11 @@ final class MiddleScrollController {
                 state = .scrolling
                 showMarker()
             }
-            let side: CGFloat = abs(dy) > MiddleScrollLogic.deadZone ? (dy < 0 ? -1 : 1) : 0
-            held = side != 0 && side == heading ? held + dt : 0
-            heading = side
-            markerView.direction = side
+            let verticalSpeed = ramp.speed(offset: dy, dt: dt)
+            markerView.direction = ramp.heading
             let factor = CGFloat(settings.middleScrollSpeed)
             // Pointer below the start point reads further down the page (negative wheel delta).
-            target = CGPoint(x: -factor * MiddleScrollLogic.speed(offset: dx), y: -factor * MiddleScrollLogic.speed(offset: dy, held: held))
+            target = CGPoint(x: -factor * MiddleScrollLogic.speed(offset: dx), y: -factor * verticalSpeed)
         }
 
         let gliding = state == .gliding

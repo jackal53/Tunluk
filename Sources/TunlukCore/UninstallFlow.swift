@@ -11,7 +11,30 @@ public protocol ProcessRunning {
 }
 
 public protocol TrashMoving {
+    /// Checked before anything is changed.
+    func canMoveToTrash() -> Bool
     func moveToTrash(completion: @escaping (Error?) -> Void)
+}
+
+public extension TrashMoving {
+    func canMoveToTrash() -> Bool { true }
+}
+
+/// Only conditions that make the move certainly fail. Ownership and write access are not among them:
+/// the system may still be able to move such a bundle after asking for authorization.
+public struct Trashability {
+    public var volumeReadOnly, translocated, locked: Bool
+    public init(volumeReadOnly: Bool, translocated: Bool, locked: Bool) {
+        self.volumeReadOnly = volumeReadOnly; self.translocated = translocated; self.locked = locked
+    }
+    /// Reads the facts for one bundle.
+    public init(app: URL) {
+        let values = try? app.resourceValues(forKeys: [.volumeIsReadOnlyKey, .isUserImmutableKey, .isSystemImmutableKey])
+        self.init(volumeReadOnly: values?.volumeIsReadOnly == true,
+                  translocated: app.path.contains("/AppTranslocation/"),
+                  locked: values?.isUserImmutable == true || values?.isSystemImmutable == true)
+    }
+    public var movable: Bool { !volumeReadOnly && !translocated && !locked }
 }
 
 public enum ResetService: String, CaseIterable {
@@ -31,6 +54,7 @@ public struct UninstallResult {
     /// In bundle order, then Accessibility, ScreenCapture, ListenEvent and PostEvent.
     public let resets: [ProcessResult]
     public let trashError: Error?
+    public var loginItemError: Error? = nil
     public var cleanupRequested: Bool { trashError == nil }
 }
 
@@ -43,11 +67,16 @@ public final class UninstallFlow {
     @discardableResult
     public func run(bundleIDs: [String], runner: ProcessRunning, trash: TrashMoving,
                     worker: DispatchQueue? = nil, prepare: () -> Bool = { true },
+                    removeLoginItem: () throws -> Void = {},
+                    onBlocked: () -> Void = {},
                     cleanup: @escaping () -> Void,
                     completion: @escaping (UninstallResult) -> Void) -> Bool {
         guard !running else { return false }
         running = true
+        guard trash.canMoveToTrash() else { running = false; onBlocked(); return false }
         guard prepare() else { running = false; return false }
+        var loginItemError: Error?
+        do { try removeLoginItem() } catch { loginItemError = error }
         let reset = {
             bundleIDs.flatMap { id in
                 ResetService.allCases.map { service in
@@ -60,7 +89,7 @@ public final class UninstallFlow {
             trash.moveToTrash { error in
                 guard !finished else { return }
                 finished = true
-                let result = UninstallResult(resets: resets, trashError: error)
+                let result = UninstallResult(resets: resets, trashError: error, loginItemError: loginItemError)
                 if result.cleanupRequested { cleanup() }
                 completion(result)
                 self.running = false

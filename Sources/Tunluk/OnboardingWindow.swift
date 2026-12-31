@@ -572,7 +572,7 @@ private struct OnboardingView: View {
                         .font(BrandFont.text(32, .ultraLight)).foregroundStyle(Silver.base)
                 }
             }.frame(width: 64, height: 64).padding(.bottom, 16).accessibilityHidden(true)
-            Text(["", "", "", "", PermissionCopy.modern ? L("Window control", "Pencere denetimi", "窗口控制") : L("Accessibility permission", "Erişilebilirlik izni"),
+            Text(["", "", "", "", PermissionCopy.modern ? PermissionCopy.controlTitle : L("Accessibility permission", "Erişilebilirlik izni"),
                   L("Window previews", "Pencere önizlemeleri", "窗口预览"),
                   L("Choose your preferences", "Tercihlerini belirle"), L("Setup summary", "Kurulum özeti", "设置概要")][clamped: state.step])
                 .font(BrandFont.text(28, .medium)).tracking(-0.4).foregroundStyle(Silver.white)
@@ -581,10 +581,10 @@ private struct OnboardingView: View {
             Text(["", "", "", "", PermissionCopy.modern ? L(
                       "Choose which apps Tunluk can move and resize windows in. You can also set this up later.",
                       "Pencerelerini taşımak ve boyutlandırmak istediğin uygulamaları seç. Bunu daha sonra da yapabilirsin.",
-                      "选择允许 Tunluk 移动窗口和调整窗口大小的 App。你也可以稍后设置。") : L("Tunluk needs this permission to move and snap windows.", "Pencereleri sürükleyip yerleştirmek için bu izin gerekir."),
+                      "选择允许 Tunluk 移动窗口和调整窗口大小的应用。你也可以稍后设置。") : L("Tunluk needs this permission to move and snap windows.", "Pencereleri sürükleyip yerleştirmek için bu izin gerekir."),
                   L("Screen access is optional. Skip to use app icons instead of previews. Tunluk doesn’t capture audio.",
                     "Ekran izni isteğe bağlı. Atlarsan önizlemeler yerine uygulama simgeleri görünür. Tunluk ses kaydetmez.",
-                    "屏幕权限可选。跳过后将显示 App 图标。Tunluk 不录音。"),
+                    "屏幕权限可选。跳过后将显示应用图标。Tunluk 不录音。"),
                   L("Changes are saved immediately, even if you close setup.", "Kurulumu kapatsan da değişikliklerin anında kaydedilir.", "更改会立即保存，即使关闭设置也会保留。"),
                   summaryText][clamped: state.step])
                 .font(BrandFont.text(14)).foregroundStyle(Silver.mid)
@@ -649,7 +649,7 @@ private struct OnboardingView: View {
         let limited = state.step == 4 && state.limited
         let granted = allowed ? Motion.smooth(grantAge ?? 1, 0, 0.5) : 0
         let actionTitle = allowed ? L("Manage", "Yönet", "管理")
-            : manage ? L("Choose Apps…", "Uygulama Seç…", "选择 App…")
+            : manage ? L("Choose Apps…", "Uygulama Seç…", "选择应用…")
             : state.step == 5 ? L("Allow Previews…", "Önizlemeye İzin Ver…", "允许预览…")
             : L("Grant permission", "İzin ver", "授予权限")
         return HStack(spacing: 15) {
@@ -689,19 +689,19 @@ private struct OnboardingView: View {
         if needsAccess {
             access = L("Snapping requires Accessibility permission.", "Pencere yerleştirme için Erişilebilirlik izni gerekiyor.", "窗口贴靠需要辅助功能权限。")
         } else if Permissions.scopeUnavailable {
-            access = L("We couldn’t verify which apps Tunluk can control.", "Hangi uygulamalara izin verildiğini doğrulayamadık.", "无法确认 Tunluk 可以控制哪些 App。")
+            access = L("We couldn’t verify which apps Tunluk can control.", "Hangi uygulamalara izin verildiğini doğrulayamadık.", "无法确认 Tunluk 可以控制哪些应用。")
         } else if state.limited {
             access = PermissionCopy.limited
         } else {
             access = ""
         }
         if !state.snapping {
-            let path = L("Turn on Drag to snap in Settings → Snapping.", "Ayarlar → Yerleştirme’den Sürükleyerek yerleştirme’yi aç.", "请在“设置 → 窗口贴靠”中打开拖移贴靠。")
+            let path = L("Turn on Drag to snap in Settings → Snapping.", "Ayarlar → Yerleştirme’den Sürükleyerek yerleştirme’yi aç.", "请在“设置 → 窗口贴靠”中打开“拖移贴靠”。")
             return access.isEmpty ? path : access + "\n" + path
         }
         if needsAccess || Permissions.scopeUnavailable { return access }
         if state.limited {
-            return L("After setup closes, drag a window from an allowed app to the screen edge.", "Kurulum kapandıktan sonra izin verdiğin bir uygulamanın penceresini ekran kenarına sürükle.", "设置关闭后，将已授权 App 的窗口拖到屏幕边缘。")
+            return L("After setup closes, drag a window from an allowed app to the screen edge.", "Kurulum kapandıktan sonra izin verdiğin bir uygulamanın penceresini ekran kenarına sürükle.", "设置关闭后，将已授权应用的窗口拖到屏幕边缘。")
         }
         return L("After setup closes, drag a window to the screen edge.", "Kurulum kapandıktan sonra bir pencereyi ekran kenarına sürükle.", "设置关闭后，将窗口拖到屏幕边缘。")
     }
@@ -837,8 +837,14 @@ private struct OnboardingTrailingSwitchStyle: ToggleStyle {
         HStack(spacing: 12) {
             configuration.label.accessibilityHidden(true)
             Spacer(minLength: 12)
-            Toggle(isOn: configuration.$isOn) { configuration.label }
-                .labelsHidden().toggleStyle(.switch)
+            Button { configuration.isOn.toggle() } label: {
+                SilverSwitch(isOn: configuration.isOn).contentShape(Capsule())
+                    .contentShape(.focusEffect, Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityRepresentation {
+                Toggle(isOn: configuration.$isOn) { configuration.label }.toggleStyle(.switch)
+            }
         }
     }
 }

@@ -1,7 +1,3 @@
-## What does this change?
+Pull requests for code and translations are currently closed, and this one will not be merged.
 
-## How did you test it?
-
-- [ ] `swift build` succeeds
-- [ ] Core tests pass
-- [ ] Tried it in the app (describe what you checked)
+Please share bug reports, ideas and feedback in [Discussions](https://github.com/jackal53/Tunluk/discussions) instead.

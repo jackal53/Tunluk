@@ -3,11 +3,18 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # Distribution builds need the public per-app control API introduced in SDK 27.3.
-sdk=$(xcrun --sdk macosx --show-sdk-version)
+sdk=$(xcrun --show-sdk-version)
 if ! awk -F. '{ exit !($1 > 27 || ($1 == 27 && $2 >= 3)) }' <<< "$sdk"; then
   echo "Tunluk distribution requires macOS SDK 27.3 or newer (found $sdk)." >&2
   exit 1
 fi
+# A DMG is what gets distributed, so never let build_app.sh pick a certificate on its own.
+if [[ -z "${SIGN_ID:-}" ]]; then
+  echo "Set SIGN_ID to choose how the DMG app is signed: SIGN_ID=- (ad hoc) or SIGN_ID=\"<certificate name>\"." >&2
+  exit 1
+fi
+export SIGN_ID
+[[ -f LICENSE ]] || { echo "LICENSE is missing; not building a DMG without it." >&2; exit 1; }
 APP="build/Tunluk.app"
 # Always rebuild so the DMG never ships a stale app.
 bash scripts/build_app.sh

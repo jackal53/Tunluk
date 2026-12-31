@@ -2,12 +2,55 @@ public protocol PermissionProviding {
     var screenCaptureGranted: Bool { get }
 }
 
+/// When an event tap may exist. A tap sees input, so it exists only while its feature needs it.
+public enum InputTapPolicy {
+    public static func keyboardWanted(enabled: Bool, setting: Bool, trusted: Bool, setupPending: Bool) -> Bool {
+        enabled && setting && trusted && !setupPending
+    }
+
+    /// An intentionally absent tap is not a failed one, so it must not keep the retry timer running.
+    public static func ready(wanted: Bool, installed: Bool) -> Bool { !wanted || installed }
+
+    /// A system-disabled tap may be switched back on only while Accessibility is still granted.
+    public static func mayReenable(trusted: Bool) -> Bool { trusted }
+}
+
+/// Which windows may be captured, and whether anything wants thumbnails at all.
+public enum PreviewPolicy {
+    /// `sharingState` 0 is kCGWindowSharingNone: the app asked not to be captured, so its icon is shown.
+    public static func capturable(_ ids: Set<UInt32>, sharingStates: [UInt32: Int]) -> Set<UInt32> {
+        ids.filter { sharingStates[$0] == 1 || sharingStates[$0] == 2 }
+    }
+
+    /// Placement suggestions show thumbnails too, whatever the switcher does.
+    public static func thumbnailsNeeded(switcherEnabled: Bool, switcherShowsThumbnails: Bool,
+                                        previewSelected: Bool, placementAssist: Bool) -> Bool {
+        placementAssist || (switcherEnabled && (switcherShowsThumbnails || previewSelected))
+    }
+}
+
 /// Access on the same serial queue as the capture completions.
 public final class PreviewGate<Key: Hashable, Image> {
     private let permission: PermissionProviding
     private let onPurge: () -> Void
     private let byteLimit: Int?
     private var images: [Key: (image: Image, bytes: Int)] = [:]
+    private var blocked: Set<Key> = []
+    public var cachedIDs: Set<Key> { Set(images.keys) }
+
+    /// A per-window refusal lasts through refreshes until the panel closes.
+    public func block(_ ids: Set<Key>, onEvict: (Key) -> Void) {
+        let newlyBlocked = ids.subtracting(blocked)
+        guard !newlyBlocked.isEmpty else { return }
+        blocked.formUnion(newlyBlocked)
+        insertionOrder.removeAll { newlyBlocked.contains($0) }
+        for id in newlyBlocked { removeImage(id) }
+        // Also notify overlay-only clients whose images never enter this cache.
+        newlyBlocked.forEach(onEvict)
+    }
+
+    public func isBlocked(_ id: Key) -> Bool { blocked.contains(id) }
+
     private var insertionOrder: [Key] = []
     public private(set) var storedBytes = 0
     public private(set) var generation = 0
@@ -55,7 +98,7 @@ public final class PreviewGate<Key: Hashable, Image> {
     @discardableResult
     public func store(_ image: Image, for id: Key, generation token: Int,
                       bytes: Int? = nil, onEvict: (Key) -> Void = { _ in }) -> Bool {
-        guard token == generation, hasAccess() else { return false }
+        guard token == generation, !isBlocked(id), hasAccess() else { return false }
         let cost = bytes ?? 0
         let limit = byteLimit ?? Int.max
         guard (byteLimit == nil || cost > 0), cost >= 0, cost <= limit else { return false }
@@ -83,6 +126,7 @@ public final class PreviewGate<Key: Hashable, Image> {
 
     public func purge() {
         cancel()
+        blocked.removeAll()
         images.removeAll()
         insertionOrder.removeAll()
         storedBytes = 0

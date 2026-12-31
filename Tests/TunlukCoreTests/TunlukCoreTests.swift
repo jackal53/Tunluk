@@ -199,6 +199,16 @@ final class GeometryTests: XCTestCase {
         XCTAssertEqual(Geometry.display(at: CGPoint(x: 1512, y: 100), in: both)?.id, 1)   // pinned at far edge
     }
 
+    func testDisconnectAndReconnectLeftMonitor() {
+        let original = CGRect(x: -1400, y: 120, width: 700, height: 480)
+        let both = [mainDisplay, leftDisplay]
+        XCTAssertEqual(Geometry.ensureVisible(original, displays: both), original)
+        let recovered = Geometry.ensureVisible(original, displays: [mainDisplay])
+        XCTAssertTrue(mainDisplay.visibleFrame.contains(recovered))
+        XCTAssertEqual(Geometry.ensureVisible(recovered, displays: both), recovered)
+        XCTAssertEqual(Geometry.display(at: original.origin, in: both)?.id, leftDisplay.id)
+    }
+
     func testEnsureVisibleAfterMonitorUnplugged() {
         let lost = CGRect(x: -2000, y: 100, width: 800, height: 600)
         let r = Geometry.ensureVisible(lost, displays: [mainDisplay])

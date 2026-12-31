@@ -1,6 +1,24 @@
 import AppKit
 import TunlukCore
 
+extension SwitchWindow {
+    /// What VoiceOver reads for a switcher or snap-assist card: "app, title, state".
+    var spokenLabel: String {
+        let state = minimized ? L("Minimized", "Küçültüldü")
+            : hidden ? L("Hidden", "Gizli")
+            : otherSpace ? L("Other desktop", "Başka masaüstü") : nil
+        return [appName, title.isEmpty ? L("(Untitled)", "(Başlıksız)") : title, state]
+            .compactMap { $0 }.joined(separator: ", ")
+    }
+}
+
+/// Speaks a keyboard selection change. Does nothing unless VoiceOver is running.
+func announceForVoiceOver(_ text: String) {
+    guard NSWorkspace.shared.isVoiceOverEnabled else { return }
+    NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
+        .announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+}
+
 private final class AssistPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
@@ -26,7 +44,7 @@ private final class FlippedGrid: NSView {
 private final class WindowCard: NSButton {
     var item: SwitchWindow!
     var thumbnail: NSImage? { didSet { needsDisplay = true } }
-    var selected = false { didSet { needsDisplay = true } }
+    var selected = false { didSet { needsDisplay = true; setAccessibilitySelected(selected) } }
     private var hovered = false { didSet { needsDisplay = true } }
     override var isFlipped: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -132,7 +150,7 @@ private final class AssistGrid: NSVisualEffectView {
             card.isBordered = false
             card.focusRingType = .none
             card.item = item
-            card.setAccessibilityLabel(item.appName + ", " + item.title)
+            card.setAccessibilityLabel(item.spokenLabel)
             card.toolTip = item.title
             card.tag = index
             card.target = self
@@ -150,6 +168,10 @@ private final class AssistGrid: NSVisualEffectView {
         selection = i
         cards[i].selected = true
         cards[i].scrollToVisible(cards[i].bounds)
+    }
+    func announceSelection() {
+        guard cards.indices.contains(selection) else { return }
+        announceForVoiceOver(cards[selection].item.spokenLabel)
     }
     func remove(id: CGWindowID) {
         guard let i = cards.firstIndex(where: { $0.item.id == id }) else { return }
@@ -316,16 +338,21 @@ final class PlacementAssistController {
                 case 36, 76: self.pick(item: grid.selection, cell: c); return true
                 case 48:
                     let n = self.panels.count
-                    if n > 1 { self.panels[(c + (mods.contains(.shift) ? n - 1 : 1)) % n].makeKey() }
+                    if n > 1 {
+                        let next = self.panels[(c + (mods.contains(.shift) ? n - 1 : 1)) % n]
+                        next.makeKey()
+                        (next.contentView as? AssistGrid)?.announceSelection()
+                    }
                     return true
                 case 123: delta = -1
                 case 124: delta = 1
                 case 125, 126:
-                    if let next = grid.verticalNeighbor(down: key == 125) { grid.select(next) }
+                    if let next = grid.verticalNeighbor(down: key == 125) { grid.select(next); grid.announceSelection() }
                     return true
                 default: return false
                 }
                 grid.select(max(0,min(grid.cards.count-1,grid.selection+delta)))
+                grid.announceSelection()
                 return true
             }
             panels.append(panel)

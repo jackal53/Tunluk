@@ -2,6 +2,11 @@ import Foundation
 
 /// Identifiers and ordering rules for the window switcher. No AppKit dependency.
 public enum WindowSwitchLogic {
+    /// Reserve Control–Option for VoiceOver, including chords with additional modifiers.
+    public static func isVoiceOverChord(control: Bool, option: Bool) -> Bool {
+        control && option
+    }
+
     private static let searchLocale = Locale(identifier: "tr_TR")
 
     private static func normalized(_ text: String) -> String {
@@ -83,5 +88,19 @@ public enum WindowSwitchLogic {
     public static func dedupeKey(pid: Int32, title: String, x: Double, y: Double,
                                  width: Double, height: Double) -> String {
         "\(pid)|\(title)|\(Int(x.rounded()))|\(Int(y.rounded()))|\(Int(width.rounded()))|\(Int(height.rounded()))"
+    }
+}
+
+extension WindowSwitchLogic {
+    // The restore request can succeed before the Dock animation completes.
+    public static func awaitRestore(current: () -> Bool, minimized: () -> Bool?,
+                                    now: () -> TimeInterval, pause: () -> Void) -> Bool {
+        let deadline = now() + 1.2
+        while current() && now() < deadline {
+            if minimized() == false { return current() && now() < deadline }
+            guard current(), now() < deadline else { return false }
+            pause()
+        }
+        return false
     }
 }

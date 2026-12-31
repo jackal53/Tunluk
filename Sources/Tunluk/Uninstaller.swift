@@ -44,7 +44,8 @@ enum Uninstaller {
                 if entry.outcome == .leftUnverifiable {
                     return (SystemWindowAppearance.name(entry.id) + " — " +
                             L("Recovery could not be verified. The current value was kept.",
-                              "Geri yükleme doğrulanamadı. Mevcut değer korundu."), nil)
+                              "Geri yükleme doğrulanamadı. Mevcut değer korundu.",
+                              "无法验证恢复结果。已保留当前值。"), nil)
                 }
                 guard case .failed(let why, let command) = entry.outcome else { return nil }
                 return ("\(SystemWindowAppearance.name(entry.id)): \(why)\n\(command)", command)
@@ -53,14 +54,15 @@ enum Uninstaller {
             let commands = failures.compactMap { $0.command }
             let alert = NSAlert()
             alert.alertStyle = .warning
-            alert.messageText = L("Some macOS settings couldn’t be restored", "Bazı macOS ayarları geri yüklenemedi")
+            alert.messageText = L("Some macOS settings couldn’t be restored", "Bazı macOS ayarları geri yüklenemedi", "部分 macOS 设置无法还原")
             alert.informativeText = failures.map { $0.message }.joined(separator: "\n\n")
                 + L("\n\nUninstalling anyway will discard the recovery records.",
-                    "\n\nYine de kaldırırsan geri yükleme kayıtları silinecek.")
-            alert.addButton(withTitle: L("Retry", "Yeniden dene"))
-            alert.addButton(withTitle: L("Copy commands", "Komutları kopyala")).isEnabled = !commands.isEmpty
+                    "\n\nYine de kaldırırsan geri yükleme kayıtları silinecek.",
+                    "\n\n如果仍要卸载，恢复记录将被丢弃。")
+            alert.addButton(withTitle: L("Retry", "Yeniden dene", "重试"))
+            alert.addButton(withTitle: L("Copy commands", "Komutları kopyala", "拷贝命令")).isEnabled = !commands.isEmpty
             alert.addButton(withTitle: L("Cancel", "Vazgeç")).keyEquivalent = "\u{1b}"
-            alert.addButton(withTitle: L("Uninstall anyway", "Yine de kaldır")).hasDestructiveAction = true
+            alert.addButton(withTitle: L("Uninstall anyway", "Yine de kaldır", "仍要卸载")).hasDestructiveAction = true
             while true {
                 let response = alert.runModal()
                 if response == .alertFirstButtonReturn { break }
@@ -79,15 +81,22 @@ enum Uninstaller {
             let alert = NSAlert()
             alert.messageText = L("Cannot uninstall this copy", "Bu kopya kaldırılamıyor", "无法卸载此副本")
             alert.informativeText = L("Open the original Tunluk app on your startup disk and try again.",
-                                      "Başlangıç diskinizdeki özgün Tunluk uygulamasını açıp tekrar deneyin.",
+                                      "Başlangıç diskindeki özgün Tunluk uygulamasını açıp tekrar dene.",
                                       "请打开启动磁盘上的原始 Tunluk 应用并重试。")
             alert.runModal()
             return
         }
+        let blockedTitle = L("Tunluk can’t be moved to the Trash", "Tunluk Çöp Sepeti’ne taşınamıyor", "无法将 Tunluk 移到废纸篓")
+        let blockedText = L("Nothing was changed. Make sure Tunluk is in Applications and not locked, then open it again and retry.",
+                            "Hiçbir şey değiştirilmedi. Tunluk’un Uygulamalar klasöründe ve kilitsiz olduğunu kontrol et, yeniden açıp tekrar dene.",
+                            "未做任何更改。请确认 Tunluk 位于“应用程序”文件夹且未锁定，然后重新打开并重试。")
+        let loginWarning = L("Could not remove the login item. Check System Settings → General → Login Items.",
+                             "Giriş öğesi kaldırılamadı. Sistem Ayarları → Genel → Giriş Öğeleri bölümünü kontrol et.",
+                             "无法移除登录项。请检查系统设置 → 通用 → 登录项。")
         // Resolve strings before removing the language preference.
         let warning = L("Uninstall issues", "Kaldırma sırasında sorun oluştu", "卸载时遇到问题")
         let resetWarning = L("Could not confirm permission resets. Check System Settings → Privacy & Security.",
-                             "İzinlerin sıfırlandığı doğrulanamadı. Sistem Ayarları → Gizlilik ve Güvenlik bölümünü kontrol edin.",
+                             "İzinlerin sıfırlandığı doğrulanamadı. Sistem Ayarları → Gizlilik ve Güvenlik bölümünü kontrol et.",
                              "无法确认权限是否已重置。请检查系统设置 → 隐私与安全性。")
         let names: [ResetService: String] = [
             .accessibility: L("Accessibility", "Erişilebilirlik", "辅助功能"),
@@ -102,13 +111,23 @@ enum Uninstaller {
                 SystemWindowAppearance.uninstalling = false
                 return false
             }
-            try? SMAppService.mainApp.unregister()
             return true
+        }, removeLoginItem: {
+            // Unregistering an item that was never registered throws, which is not a failure.
+            let status = SMAppService.mainApp.status
+            if status == .enabled || status == .requiresApproval { try SMAppService.mainApp.unregister() }
+        }, onBlocked: {
+            let a = NSAlert()
+            a.alertStyle = .warning
+            a.messageText = blockedTitle
+            a.informativeText = blockedText
+            a.runModal()
         }, cleanup: clearPreferences) { result in
             var issues: [String] = []
             if let error = result.trashError {
                 issues.append(L("Some files couldn’t be moved", "Bazı dosyalar taşınamadı", "部分文件无法移动") + "\n" + error.localizedDescription)
             }
+            if let error = result.loginItemError { issues.append(loginWarning + "\n" + error.localizedDescription) }
             let failed = result.failedServices.map { names[$0] ?? $0.rawValue }
             if !failed.isEmpty { issues.append(resetWarning + "\n" + failed.joined(separator: ", ")) }
             if !issues.isEmpty {
@@ -172,6 +191,10 @@ enum Uninstaller {
 
     private struct AppTrash: TrashMoving {
         let target: Target
+
+        func canMoveToTrash() -> Bool {
+            Trashability(app: target.url).movable
+        }
 
         func moveToTrash(completion: @escaping (Error?) -> Void) {
             MainActor.assumeIsolated {

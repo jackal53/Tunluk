@@ -14,6 +14,38 @@ final class WindowSwitcherPreviewCache {
     private static let sessions = NSHashTable<WindowSwitcherPreviewCache>.weakObjects()
     private var denied = false
     private var permissionTimer: Timer?
+    private var sharingCheck: Task<Void, Never>?
+    private var onEvict: ((CGWindowID) -> Void)?
+    var overlay: (id: CGWindowID, hide: () -> Void)?
+
+    private func block(_ ids: Set<CGWindowID>) {
+        gate.block(ids) { id in
+            self.onEvict?(id)
+            if self.overlay?.id == id { self.overlay?.hide() }
+        }
+    }
+
+    // Batch only displayed candidates, including an overlay without a thumbnail.
+    private func checkSharing() {
+        guard sharingCheck == nil else { return }
+        var ids = gate.cachedIDs
+        if let overlay { ids.insert(overlay.id) }
+        guard !ids.isEmpty else { return }
+        sharingCheck = Task { @MainActor in
+            let allowed = await Self.capturable(ids)
+            guard !Task.isCancelled else { return }
+            self.sharingCheck = nil
+            self.block(ids.subtracting(allowed))
+        }
+    }
+
+    @MainActor private func validate(_ id: CGWindowID, generation: Int) async -> Bool {
+        guard !Task.isCancelled, generation == gate.generation, !gate.isBlocked(id) else { return false }
+        let allowedIDs = await Self.capturable([id])
+        guard !Task.isCancelled, generation == gate.generation, allowed(), !gate.isBlocked(id) else { return false }
+        guard allowedIDs.contains(id) else { block([id]); return false }
+        return true
+    }
 
     /// Join the denial broadcast before catalog collection. Permission checks and
     /// the timer remain lazy until a panel actually requests a capture.
@@ -28,6 +60,7 @@ final class WindowSwitcherPreviewCache {
             let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] timer in
                 guard let self else { timer.invalidate(); return }
                 guard self.allowed() else { return }
+                self.checkSharing()
                 if self.recentContent != nil, ProcessInfo.processInfo.systemUptime - self.contentTime >= 2 {
                     self.recentContent = nil
                 }
@@ -53,6 +86,10 @@ final class WindowSwitcherPreviewCache {
     private typealias Gate = PreviewGate<CGWindowID, NSImage>
     private lazy var gate = Gate(permission: ScreenCapturePermission(), byteLimit: 48 * 1024 * 1024) { [weak self] in
         self?.stopCapture()
+        self?.sharingCheck?.cancel()
+        self?.sharingCheck = nil
+        self?.onEvict = nil
+        self?.overlay = nil
         self?.recentContent = nil
         self?.revoke()
     }
@@ -75,6 +112,7 @@ final class WindowSwitcherPreviewCache {
         }
         guard !ids.isEmpty || permissionTimer != nil, allowed() else { return }
         let evict: (CGWindowID) -> Void = { update($0, nil) }
+        onEvict = evict
         gate.retainOnly(ids, onEvict: evict)
         guard !ids.isEmpty else {
             recentContent = nil
@@ -118,6 +156,8 @@ final class WindowSwitcherPreviewCache {
         guard !Task.isCancelled, id < 0xF0000000, shared.allowed(), #available(macOS 14, *) else { return nil }
         let cache = shared
         let generation = cache.gate.generation
+        // The await lets a revocation or a new session in, so the gate is checked again after it.
+        guard await cache.validate(id, generation: generation) else { return nil }
         let content: SCShareableContent?
         if let recent = cache.recentContent, ProcessInfo.processInfo.systemUptime - cache.contentTime < 2,
            recent.windows.contains(where: { $0.windowID == id }) {
@@ -148,7 +188,7 @@ final class WindowSwitcherPreviewCache {
         guard !Task.isCancelled, generation == cache.gate.generation,
               let cgImage = await trimmed(raw) else { return nil }
         // The single large overlay must not displace thumbnails or accumulate per window.
-        guard !Task.isCancelled, generation == cache.gate.generation, cache.allowed() else { return nil }
+        guard await cache.validate(id, generation: generation) else { return nil }
         return NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
     }
     /// Crops transparent margins (SCK sometimes returns the window in one corner of a larger
@@ -201,7 +241,10 @@ final class WindowSwitcherPreviewCache {
         guard !Task.isCancelled, cache.gate.generation == generation, cache.allowed() else { return }
         cache.recentContent = content
         cache.contentTime = ProcessInfo.processInfo.systemUptime
-        for window in content.windows where ids.contains(window.windowID) {
+        let wanted = await capturable(ids)
+        guard !Task.isCancelled, generation == cache.gate.generation, cache.allowed() else { return }
+        cache.block(ids.subtracting(wanted))
+        for window in content.windows where wanted.contains(window.windowID) && !cache.gate.isBlocked(window.windowID) {
             guard !Task.isCancelled, generation == cache.gate.generation, cache.allowed() else { return }
             let filter = SCContentFilter(desktopIndependentWindow: window)
             let size = filter.contentRect.size
@@ -223,9 +266,25 @@ final class WindowSwitcherPreviewCache {
             // A cropped CGImage can still reference the complete original buffer.
             guard let bytes = Gate.bitmapBytes(bytesPerRow: raw.bytesPerRow, height: raw.height),
                   let cgImage = await trimmed(raw) else { continue }
-            guard !Task.isCancelled, generation == cache.gate.generation else { return }
+            guard await cache.validate(window.windowID, generation: generation) else { continue }
             update(window.windowID, NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height)), bytes)
         }
+    }
+
+    /// Leaves out windows that opted out of screen capture (sharingType = .none).
+    // Off the main actor, and only for the wanted windows: listing every window can take tens of milliseconds.
+    nonisolated private static func capturable(_ ids: Set<CGWindowID>) async -> Set<CGWindowID> {
+        // This API takes the window ids themselves as array values, not CFNumbers.
+        var values = ids.map { UnsafeRawPointer(bitPattern: UInt($0)) }
+        let array = CFArrayCreate(nil, &values, values.count, nil)
+        let rows = array.flatMap { CGWindowListCreateDescriptionFromArray($0) as? [[String: Any]] } ?? []
+        var states: [CGWindowID: Int] = [:]
+        for row in rows {
+            guard let id = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
+                  let state = (row[kCGWindowSharingState as String] as? NSNumber)?.intValue else { continue }
+            states[id] = state
+        }
+        return PreviewPolicy.capturable(ids, sharingStates: states)
     }
 
     /// The permission check can lag behind a revocation; the capture API itself reports it.

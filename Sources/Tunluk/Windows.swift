@@ -177,16 +177,35 @@ struct AXWindow {
             && settable.boolValue
     }
 
-    @discardableResult func setPosition(_ p: CGPoint) -> Bool {
+    @discardableResult func setPosition(_ p: CGPoint) -> Bool { writePosition(p) == .applied }
+
+    @discardableResult func setSize(_ s: CGSize) -> Bool { writeSize(s) == .applied }
+
+    func writePosition(_ p: CGPoint) -> WriteResult {
         var v = p
-        guard let value = AXValueCreate(.cgPoint, &v) else { return false }
-        return AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, value) == .success
+        guard let value = AXValueCreate(.cgPoint, &v) else { return .refused }
+        return WriteResult(axCode: AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, value).rawValue)
     }
 
-    @discardableResult func setSize(_ s: CGSize) -> Bool {
+    func writeSize(_ s: CGSize) -> WriteResult {
         var v = s
-        guard let value = AXValueCreate(.cgSize, &v) else { return false }
-        return AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, value) == .success
+        guard let value = AXValueCreate(.cgSize, &v) else { return .refused }
+        return WriteResult(axCode: AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, value).rawValue)
+    }
+
+    /// Like `frame`, but says why there is none. Stops at the first failed read.
+    func readFrame() -> (frame: CGRect?, result: WriteResult) {
+        var origin = CGPoint.zero, size = CGSize.zero
+        for (name, type) in [(kAXPositionAttribute, AXValueType.cgPoint), (kAXSizeAttribute, AXValueType.cgSize)] {
+            var raw: CFTypeRef?
+            let result = WriteResult(axCode: AXUIElementCopyAttributeValue(element, name as CFString, &raw).rawValue)
+            guard result == .applied else { return (nil, result) }
+            guard let ref = raw, CFGetTypeID(ref) == AXValueGetTypeID() else { return (nil, .refused) }
+            let ok = type == .cgPoint ? AXValueGetValue(ref as! AXValue, type, &origin)
+                : AXValueGetValue(ref as! AXValue, type, &size)
+            guard ok else { return (nil, .refused) }
+        }
+        return (CGRect(origin: origin, size: size), .applied)
     }
 
     /// position → size → position: the first move lets the size fit on the
@@ -218,10 +237,21 @@ struct AXWindow {
         return true
     }
 
-    static func enableEnhancedUI(pid: pid_t) {
+    @discardableResult static func enableEnhancedUI(pid: pid_t) -> WriteResult {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, timeout)
-        AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+        return WriteResult(axCode: AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString,
+                                                               kCFBooleanTrue).rawValue)
+    }
+
+    /// For an app that stopped answering: restore off the main thread, and try again for a while.
+    static func enableEnhancedUILater(pid: pid_t, delays: [TimeInterval] = [1, 2, 4, 8, 16]) {
+        guard let delay = delays.first else { return }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + delay) {
+            if enableEnhancedUI(pid: pid) == .unresponsive {
+                enableEnhancedUILater(pid: pid, delays: Array(delays.dropFirst()))
+            }
+        }
     }
 
     private func axValue(_ attr: String, budget: AXScanBudget?) -> AXValue? {

@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import TunlukCore
 import os
 
 let logger = Logger(subsystem: "com.jk.tunluk", category: "core")
@@ -10,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menuBar: MenuBarController!
     private var windowSwitcher: WindowSwitcher?
     private var keyboardTiling: KeyboardTilingController?
+    private var keyboardSetting = false
     private var trustTimer: Timer?
     private var trustedRetries = 0
     private var middleScroll: MiddleScrollController?
@@ -41,10 +43,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.trustedRetries = 0
             self?.syncWithPermission()
         }
-        // The welcome window handles its own permission request.
-        if !Permissions.isTrusted && !OnboardingWindowController.shared.isNeeded {
-            PermissionHelper.shared.registerAccessibility()
+        // Add or remove the keyboard tap as soon as the setting (or Tunluk itself) is switched.
+        keyboardSetting = settings.keyboardTiling && settings.enabled
+        NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil,
+                                               queue: .main) { [weak self] _ in
+            guard let self else { return }
+            let on = self.settings.keyboardTiling && self.settings.enabled
+            guard on != self.keyboardSetting else { return }
+            self.keyboardSetting = on
+            self.trustedRetries = 0
+            // Next turn of the run loop: this can fire in the middle of a setter.
+            DispatchQueue.main.async { self.syncWithPermission() }
         }
+        // Observe trust silently, even after setup was skipped or permission was revoked.
         syncWithPermission()
         logger.info("Tunluk launched, trusted=\(Permissions.isTrusted)")
         OnboardingWindowController.shared.showIfNeeded()
@@ -58,11 +69,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if trusted {
             if keyboardTiling == nil && !OnboardingWindowController.shared.isNeeded {
                 keyboardTiling = KeyboardTilingController(settings: settings, drag: drag)
+                keyboardTiling?.onRevoked = { [weak self] in self?.syncWithPermission() }
             }
-            keyboardTiling?.start()
+            // The object also serves the menu's window actions; only the tap depends on the setting.
+            let wantsKeys = InputTapPolicy.keyboardWanted(enabled: settings.enabled, setting: settings.keyboardTiling,
+                                                          trusted: trusted,
+                                                          setupPending: OnboardingWindowController.shared.isNeeded)
+            if wantsKeys { keyboardTiling?.start() } else { keyboardTiling?.stop() }
             if !drag.isRunning && !OnboardingWindowController.shared.isNeeded { drag.start() }
             // An event tap can fail right after a grant; retry for a while until everything is running.
-            let running = drag.isRunning && keyboardTiling?.isInstalled == true && middleScroll?.isReady == true
+            let running = drag.isRunning && middleScroll?.isReady == true
+                && InputTapPolicy.ready(wanted: wantsKeys, installed: keyboardTiling?.isInstalled == true)
             if OnboardingWindowController.shared.isNeeded || running || trustedRetries >= 20 {
                 trustTimer?.invalidate(); trustTimer = nil; trustedRetries = 0
             } else {

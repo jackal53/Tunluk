@@ -1,4 +1,6 @@
-# Architecture (PoC 0.1)
+# Architecture
+
+The diagram and tables below describe the drag-to-snap core from the first prototype. The window switcher, keyboard tiling, middle-button scrolling and linked resizing were added later; see [DECISIONS.md](DECISIONS.md). Drag to snap observes the mouse with `NSEvent` monitors, while the switcher (Command + Tab), sticky display edges, keyboard tiling and middle-button scrolling use `CGEvent` taps.
 
 ```
 TunlukCore (pure Swift, testable)                Tunluk (AppKit + Accessibility)

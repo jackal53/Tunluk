@@ -27,6 +27,9 @@ cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cp Resources/icon/tunluk-icon.png "$APP/Contents/Resources/Logo.png"
 cp Resources/intro/intro.html "$APP/Contents/Resources/intro.html"
+# GPLv3: every copy of the binary carries the licence. Added before signing so the seal covers it.
+[ -f LICENSE ] || { echo "ERROR: LICENSE is missing; not building an app without it." >&2; exit 1; }
+cp LICENSE "$APP/Contents/Resources/LICENSE"
 xattr -cr "$APP" 2>/dev/null || true   # no file-ids or quarantine flags left in the package
 # Pin the designated requirement to the signing certificate (not the per-build cdhash), so
 # macOS privacy permissions survive rebuilds. Ad-hoc signing ("-") has no certificate.

@@ -48,17 +48,17 @@ class ReviewTests(unittest.TestCase):
 
     def test_package(self):
         review = audit.Review(self.rules)
-        review.scan('app', b'file', b'Made '+b'by JK.\0'+bytes.fromhex('e2808b'))
+        review.scan('app', b'file', b'Made '+b'by AliK.\0'+bytes.fromhex('e2808b'))
         self.assertFalse(review.issues)
         with contextlib.redirect_stdout(io.StringIO()):
-            review.scan('app', b'file', b'Made '+b'by JK.\0Easter '+b'egg')
+            review.scan('app', b'file', b'Made '+b'by AliK.\0Easter '+b'egg')
         self.assertEqual(review.issues['app', 'annotation'], 1)
 
     def test_credits(self):
         review = audit.Review(self.rules)
         credit = b'Co-Authored'+b'-By: Claude Sonnet 5.5 <noreply'+b'@anthropic.com>'
         with contextlib.redirect_stdout(io.StringIO()):
-            review.scan('current', b'file', b'// Signed '+b'by JK       |')
+            review.scan('history', b'file', b'// Signed '+b'by JK       |')
             self.assertFalse(review.issues)
             review.scan('commit', b'a', credit)
             self.assertEqual(review.issues['commit', 'annotation'], 0)

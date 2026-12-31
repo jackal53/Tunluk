@@ -44,7 +44,7 @@ extension ShortcutFailure {
         case .both:
             return L("Neither direction is available. Another app or macOS may be using this shortcut.",
                      "İki yönde de geçiş yapılamıyor. Bu kısayolu başka bir uygulama veya macOS kullanıyor olabilir.",
-                     "两个方向均不可用。其他 App 或 macOS 可能正在使用此快捷键。")
+                     "两个方向均不可用。其他应用或 macOS 可能正在使用此快捷键。")
         }
     }
 }

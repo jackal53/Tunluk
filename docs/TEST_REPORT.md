@@ -1,5 +1,21 @@
 # Test report
 
+## 0.8.0 build 65 (2026-12-31)
+
+Environment: macOS 27.3.1, SDK 27.3, Apple Silicon.
+
+Automated: 272 XCTests, 76 security tests, the network audit, the standalone checks and a Gitleaks directory scan passed.
+
+A live switcher check selected the intended window from three test windows with the same title and restored a minimized window. Automated checks covered stale previews after permission changes and filtering Safari helper windows.
+
+Limitations and remaining checks:
+
+- Live Safari card count, frame timing, permission changes, scrolling and uninstall.
+- VoiceOver, windows on other desktops, multiple displays and refresh rates such as 165 Hz.
+- Three or more identical windows of an app that ignores raise requests in the background: Tunluk brings the app forward and tries again. That second try has only been checked in unit tests.
+- An app whose response time to raise requests varies widely (tested with random delays up to 0.6 seconds) can still end on the wrong identical window.
+- This ad hoc build lacks Developer ID signing and notarization. Gatekeeper rejected it during local assessment.
+
 ## 0.7.10 preparation (2026-12-21) — actual results
 
 Environment: macOS 27.2, Command Line Tools only (no Xcode). `swift test` / full XCTest **could not be run**: CLT has no XCTest.

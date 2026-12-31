@@ -141,6 +141,8 @@ private final class SwitcherViewModel: ObservableObject {
     @Published var presented = true
     @Published var query = "" { didSet { if oldValue != query { onQueryChanged?(oldValue) } } }
     var openMouse = NSPoint.zero
+    /// The user navigated or hovered in this session.
+    var touched = false
     var onCommit: ((SwitchWindow) -> Void)?
     var onSelectionChanged: (() -> Void)?
     var onQueryChanged: ((String) -> Void)?
@@ -175,7 +177,7 @@ private final class SwitcherViewModel: ObservableObject {
 private enum SwitcherMetrics {
     static var scale: CGFloat = SwitcherSize.medium.scale
     /// Target (maximum) thumbnail height; the size setting scales it. Rows shrink below it to fit the panel.
-    static var thumbHeight: CGFloat { (144 * scale).rounded() }
+    static var thumbHeight: CGFloat { (156 * scale).rounded() }
     static let cardPadding: CGFloat = 10
     static let headerHeight: CGFloat = 36
     static var cardInsetX: CGFloat { cardPadding * 2 }
@@ -230,8 +232,8 @@ private struct SwitcherView: View {
 
     private var isDark: Bool { appearance == .darkAqua }
     private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
-    private var selectionAnimation: Animation {
-        reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.22, dampingFraction: 0.8)
+    private func selectionAnimation(reduced: Bool) -> Animation {
+        reduced ? .easeOut(duration: 0.15) : .spring(response: 0.22, dampingFraction: 0.8)
     }
 
     var body: some View {
@@ -283,27 +285,27 @@ private struct SwitcherView: View {
     }
 
     @ViewBuilder private var content: some View {
+        let motionReduced = reduceMotion
+        let animation = selectionAnimation(reduced: motionReduced)
         switch style {
-        case .thumbnails: grid
+        case .thumbnails: grid(motionReduced: motionReduced, animation: animation)
         case .icons:
             HStack(spacing: 8) {
                 ForEach(Array(model.filtered.enumerated()), id: \.element.id) { index, window in
-                    iconCard(window, index: index)
+                    iconCard(window, index: index, motionReduced: motionReduced, animation: animation)
                 }
             }.padding(14)
         case .titles:
             VStack(spacing: 2) {
                 ForEach(Array(model.filtered.enumerated()), id: \.element.id) { index, window in
-                    titleRow(window, index: index)
+                    titleRow(window, index: index, motionReduced: motionReduced, animation: animation)
                 }
             }.padding(14)
         }
     }
 
-    private var grid: some View {
+    private func grid(motionReduced: Bool, animation: Animation) -> some View {
         let windows = model.filtered
-        let motionReduced = reduceMotion
-        let animation = selectionAnimation
         let bounds = frames.reduce(CGRect.null) { $0.union($1) }
         // Cards sit at their justified-row frames; a stale frame list (mid-update) draws nothing.
         return ZStack(alignment: .topLeading) {
@@ -395,16 +397,36 @@ private struct SwitcherView: View {
             let now = NSEvent.mouseLocation
             // Ignore the hover that fires only because the panel opened under a stationary pointer.
             guard abs(now.x - model.openMouse.x) + abs(now.y - model.openMouse.y) > 3 else { return }
+            model.touched = true
             if model.selected != index { model.selected = index }
         }
         .onTapGesture { model.onCommit?(window) }
+        .modifier(cardAccessibility(window, selected: selected))
+    }
+
+    private func cardAccessibility(_ window: SwitchWindow, selected: Bool) -> CardAccessibility {
+        CardAccessibility(label: window.spokenLabel, selected: selected) { model.onCommit?(window) }
+    }
+
+    /// One VoiceOver element per card or row; no visual effect.
+    private struct CardAccessibility: ViewModifier {
+        let label: String
+        let selected: Bool
+        let commit: () -> Void
+
+        func body(content: Content) -> some View {
+            content.accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(label))
+                .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+                .accessibilityAction { commit() }
+        }
     }
 
     private static func badge(_ window: SwitchWindow, compact: Bool = false) -> AnyView? {
         let label: (String, String)? = window.minimized ? ("arrow.down.right", L("Minimized", "Küçültüldü"))
             : window.hidden ? ("eye.slash", L("Hidden", "Gizli"))
             : window.otherSpace ? ("square.on.square", L("Other desktop", "Başka masaüstü")) : nil
-        guard Settings.shared.switcherShowBadges, let label else { return nil }
+        guard let label, Settings.shared.switcherShowBadges else { return nil }
         if compact {   // Icon style: no room for text.
             return AnyView(Image(systemName: label.0).font(.system(size: 9, weight: .semibold))
                 .foregroundColor(.white).frame(width: 20, height: 16)
@@ -415,7 +437,7 @@ private struct SwitcherView: View {
             .background(.black.opacity(0.68), in: Capsule()))
     }
 
-    private func iconCard(_ window: SwitchWindow, index: Int) -> some View {
+    private func iconCard(_ window: SwitchWindow, index: Int, motionReduced: Bool, animation: Animation) -> some View {
         VStack(spacing: 3) {
             if let icon = window.icon { Image(nsImage: icon).resizable().scaledToFit().frame(width: 54, height: 54) }
             else { Image(systemName: "app").font(.system(size: 46)).frame(width: 54, height: 54) }
@@ -431,13 +453,14 @@ private struct SwitcherView: View {
             .shadow(color: index == model.selected ? Color.accentColor.opacity(0.25) : .clear, radius: 8))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
             .strokeBorder(index == model.selected ? Color.accentColor : .clear, lineWidth: 2))
-        .scaleEffect(index == model.selected && !reduceMotion ? 1.025 : 1)
-        .animation(selectionAnimation, value: model.selected)
+        .scaleEffect(index == model.selected && !motionReduced ? 1.025 : 1)
+        .animation(animation, value: index == model.selected)
         .contentShape(Rectangle()).onHover { if $0 { hover(index: index) } }
         .onTapGesture { model.onCommit?(window) }
+        .modifier(cardAccessibility(window, selected: index == model.selected))
     }
 
-    private func titleRow(_ window: SwitchWindow, index: Int) -> some View {
+    private func titleRow(_ window: SwitchWindow, index: Int, motionReduced: Bool, animation: Animation) -> some View {
         HStack(spacing: 8) {
             if let icon = window.icon { Image(nsImage: icon).resizable().scaledToFit().frame(width: 16, height: 16) }
             else { Image(systemName: "app").frame(width: 16, height: 16) }
@@ -455,15 +478,17 @@ private struct SwitcherView: View {
             .shadow(color: index == model.selected ? Color.accentColor.opacity(0.22) : .clear, radius: 7))
         .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
             .strokeBorder(index == model.selected ? Color.accentColor : .clear, lineWidth: 1.5))
-        .scaleEffect(index == model.selected && !reduceMotion ? 1.01 : 1)
-        .animation(selectionAnimation, value: model.selected)
+        .scaleEffect(index == model.selected && !motionReduced ? 1.01 : 1)
+        .animation(animation, value: index == model.selected)
         .contentShape(Rectangle()).onHover { if $0 { hover(index: index) } }
         .onTapGesture { model.onCommit?(window) }
+        .modifier(cardAccessibility(window, selected: index == model.selected))
     }
 
     private func hover(index: Int) {
         let now = NSEvent.mouseLocation
         guard abs(now.x - model.openMouse.x) + abs(now.y - model.openMouse.y) > 3 else { return }
+        model.touched = true
         if model.selected != index { model.selected = index }
     }
 }
@@ -594,8 +619,8 @@ private final class CommandTabTap {
     private func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
-            if let port { CGEvent.tapEnable(tap: port, enable: true) }
-            if !isInstalled { DispatchQueue.main.async { [weak self] in self?.onHealthChanged?() } }
+            // Recheck trust off the tap callback before attempting to re-enable it.
+            DispatchQueue.main.async { [weak self] in self?.onHealthChanged?() }
             let wasActive = active
             active = false
             swallowedTabDown = false
@@ -609,6 +634,13 @@ private final class CommandTabTap {
             // Command+Tab must still reach us so macOS's own switcher never appears.
             let key = event.getIntegerValueField(.keyboardEventKeycode)
             let flags = event.flags
+            if WindowSwitchLogic.isVoiceOverChord(control: flags.contains(.maskControl),
+                                                  option: flags.contains(.maskAlternate)) {
+                // Pass the matching key-up through even if a previous key-up was missed.
+                if key == Int64(kVK_Tab) { swallowedTabDown = false }
+                if key == Int64(kVK_Space) { swallowedSpaceDown = false }
+                return false
+            }
             if key == Int64(kVK_Tab), !flags.contains(.maskCommand) {
                 swallowedTabDown = false
             }
@@ -671,11 +703,13 @@ final class WindowSwitcher {
     private var globalFlags: Any?
     private var localFlags: Any?
     private var releaseTimer: Timer?
+    private var pendingEscape: Any?
     private var searchKeyMonitor: Any?
     private var searchMouseMonitor: Any?
     private var searchResignObserver: Any?
     private var overlay: NSPanel?
     private var cardFrames: [CGRect] = []   // justified-row frames of the filtered windows, for arrow navigation
+    private var displayObserver: NSObjectProtocol?
     private var revokeObserver: NSObjectProtocol?
     private var previewTask: Task<Void, Never>?
     private var mru: [FocusRecord] = []
@@ -688,7 +722,17 @@ final class WindowSwitcher {
         genLock.lock(); defer { genLock.unlock() }
         return mirroredGeneration == value
     }
-    private var pendingCommit = false
+    // Invalidate queued focus work without cancelling the delayed panel cleanup.
+    private var activationEpoch = 0
+    private func activationIsCurrent(_ request: Int, epoch: Int) -> Bool {
+        genLock.lock(); defer { genLock.unlock() }
+        return mirroredGeneration == request && activationEpoch == epoch
+    }
+    private var pending = PendingSwitch<SwitchWindow>()
+    private var partialList = false
+    private var openedAt: TimeInterval?   // when the panel appeared
+    private var openScreen: NSScreen?
+    private var primed = false
     private var isOpen = false
     private var navigationSteps = 0
     private let queue = DispatchQueue(label: "com.jk.tunluk.switcher", qos: .userInitiated)
@@ -723,6 +767,15 @@ final class WindowSwitcher {
         commandTap.onHealthChanged = { [weak self] in self?.checkCommandTapHealth() }
         model.onSelectionChanged = { [weak self] in self?.scheduleOverlay() }
         model.onQueryChanged = { [weak self] in self?.queryChanged(previousQuery: $0) }
+        displayObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.genLock.lock()
+            self.activationEpoch &+= 1
+            self.genLock.unlock()
+            self.close(commit: false)
+        }
         revokeObserver = NotificationCenter.default.addObserver(forName: Notification.Name("TunlukPreviewRevoked"),
                                                                   object: nil, queue: .main) { [weak self] _ in
             self?.hideOverlay()
@@ -733,7 +786,7 @@ final class WindowSwitcher {
                 $0.pid == window.pid && $0.id == window.id
             }) else { return }
             self.model.selected = index
-            self.close(commit: true)
+            self.close(commit: true, explicitChoice: true)
         }
         // Accessibility may be granted later; retry the tap when Tunluk becomes active (e.g. Settings).
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -752,6 +805,7 @@ final class WindowSwitcher {
     }
 
     deinit {
+        if let displayObserver { NotificationCenter.default.removeObserver(displayObserver) }
         if let revokeObserver { NotificationCenter.default.removeObserver(revokeObserver) }
         close(commit: false)
         commandTap.remove()
@@ -793,7 +847,6 @@ final class WindowSwitcher {
             close(commit: false)
             return
         }
-        if !Settings.shared.switcherShortcut.usesEventTap { commandTap.remove() }
         retryShortcut()
     }
 
@@ -805,7 +858,10 @@ final class WindowSwitcher {
 
     private func retryShortcut() {
         let shortcut = Settings.shared.switcherShortcut
-        if shortcut.usesEventTap, commandTap.install() {
+        let mayInstallTap = shortcut.usesEventTap && Permissions.isTrusted
+        if !mayInstallTap { commandTap.remove() }
+        primeWindowMemory()
+        if mayInstallTap, commandTap.install() {
             mainHotkeys.clear { UnregisterEventHotKey($0) }
             setShortcutStatus(tapFailed: false, failure: nil)
             return
@@ -817,6 +873,16 @@ final class WindowSwitcher {
                              id: backwards ? 2 : 1)
         }
         setShortcutStatus(tapFailed: shortcut.usesEventTap, failure: failure)
+    }
+
+    /// The fast list cannot tell empty helper windows from real ones until one full scan
+    /// has run. Do that once, off the main and switcher queues.
+    private func primeWindowMemory() {
+        guard !primed, Permissions.isTrusted else { return }
+        primed = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            _ = SwitchWindowCatalog.collect()
+        }
     }
 
     private func setShortcutStatus(tapFailed: Bool, failure: ShortcutFailure?) {
@@ -845,12 +911,19 @@ final class WindowSwitcher {
         if id == 5 { enterSearch(); return }
         if id == 3 || id == 4 { close(commit: false); return }
         guard Settings.shared.switcherEnabled else { return }
-        if pendingCommit { close(commit: false); open(backwards: id == 2); return }
+        if pending.isWaiting { close(commit: false); open(backwards: id == 2); return }
         if !isOpen { open(backwards: id == 2); return }
         navigationSteps += id == 2 ? -1 : 1
+        model.touched = true
         if let next = WindowSwitchLogic.step(model.selected, count: model.filtered.count, backwards: id == 2) {
             model.selected = next
+            announceSelection()
         }
+    }
+
+    private func announceSelection() {
+        guard model.filtered.indices.contains(model.selected) else { return }
+        announceForVoiceOver(model.filtered[model.selected].spokenLabel)
     }
 
     private var needsPreviews: Bool {
@@ -862,8 +935,11 @@ final class WindowSwitcher {
         isOpen = true
         commandTap.beginSession()
         model.openMouse = NSEvent.mouseLocation
-        pendingCommit = false
+        pending = .init()
         navigationSteps = 0
+        model.touched = false
+        openedAt = nil
+        openScreen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }
         generation += 1
         let currentGeneration = generation
         model.loading = true
@@ -875,10 +951,14 @@ final class WindowSwitcher {
         let history = mru
         let visible = SwitchWindowCatalog.visibleOnly()
         let visibleEntries = visible.map { WindowSwitchLogic.Entry(id: $0.id, visible: true, zOrder: $0.zOrder) }
-        let visibleIDs = WindowSwitchLogic.ordered(visibleEntries, mru: resolve(history, in: visible))
         let visibleLookup = Dictionary(visible.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        model.windows = visibleIDs.compactMap { visibleLookup[$0] }
-        model.selected = WindowSwitchLogic.initialSelection(count: visibleIDs.count, backwards: backwards) ?? 0
+        let visibleIDs = WindowSwitchLogic.ordered(visibleEntries, mru: resolve(history, in: visible, byID: visibleLookup))
+        let provisional = visibleIDs.compactMap { visibleLookup[$0] }
+        // Show confirmed cards immediately. If none are ready the panel already
+        // has a loading state; neither search nor a timeout may expose helpers.
+        model.windows = WindowCardFilter.confirmed(provisional, undecided: \.undecided)
+        partialList = model.windows.count != provisional.count
+        model.selected = WindowSwitchLogic.initialSelection(count: model.windows.count, backwards: backwards) ?? 0
         // Join revocation handling now. Images arrive only after collection.
         if needsPreviews { WindowSwitcherPreviewCache.shared.beginSession() }
         showPanel()
@@ -907,8 +987,8 @@ final class WindowSwitcher {
             let entries = found.enumerated().map { index, w in
                 WindowSwitchLogic.Entry(id: w.id, visible: !w.minimized && w.zOrder != nil, zOrder: w.zOrder ?? index + 10000)
             }
-            let orderedIDs = WindowSwitchLogic.ordered(entries, mru: self.resolve(history, in: found))
             let byID = Dictionary(found.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let orderedIDs = WindowSwitchLogic.ordered(entries, mru: self.resolve(history, in: found, byID: byID))
             let sorted = orderedIDs.compactMap { byID[$0] }
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.generation == currentGeneration else { return }
@@ -917,10 +997,18 @@ final class WindowSwitcher {
                 if self.model.searchMode {
                     self.model.preserveSelection(from: previous, catalogChanged: true)
                 } else {
-                    let initial = WindowSwitchLogic.initialSelection(count: sorted.count, backwards: backwards) ?? 0
-                    self.model.selected = ((initial + self.navigationSteps) % max(sorted.count, 1) + max(sorted.count, 1)) % max(sorted.count, 1)
+                    // A waiting release already saved its visible choice. If the panel
+                    // was hidden before the fade ended, use the full list's default.
+                    let key = { (w: SwitchWindow) in WindowIdentity.Key(pid: w.pid, id: w.id, frame: w.frame) }
+                    self.model.selected = WindowIdentity.selection(
+                        old: previous.map(key), selected: self.model.selected, new: sorted.map(key),
+                        keep: !self.pending.isWaiting && WindowIdentity.keepsHighlight(
+                            cards: previous.count, touched: self.model.touched,
+                            elapsed: self.openedAt.map { ProcessInfo.processInfo.systemUptime - $0 }),
+                        steps: self.navigationSteps, backwards: backwards)
                 }
                 self.model.loading = false
+                if !self.pending.isWaiting { self.announceSelection() }
                 self.scheduleOverlay()
                 self.resizePanel()
                 if self.needsPreviews {
@@ -933,12 +1021,13 @@ final class WindowSwitcher {
                            self.model.filtered[self.model.selected].id == id { self.scheduleOverlay() }
                     }
                 }
-                if self.pendingCommit { self.close(commit: true) }
+                if self.pending.isWaiting { self.close(commit: true) }   // loading is false now
             }
         }
     }
 
     private func showPanel() {
+        openedAt = ProcessInfo.processInfo.systemUptime
         model.presented = false
         let (frame, view) = panelLayout()
         let panel = SwitcherPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -955,7 +1044,7 @@ final class WindowSwitcher {
         self.panel = panel
         // Next runloop turn: the content has its final size by then.
         DispatchQueue.main.async { [weak self, weak panel] in
-            guard let self, let panel, self.panel === panel, self.isOpen else { return }
+            guard let self, let panel, self.panel === panel, self.isOpen, !self.pending.isWaiting else { return }
             withAnimation(.spring(response: 0.22, dampingFraction: 0.78)) { self.model.presented = true }
             NSAnimationContext.runAnimationGroup({ ctx in
                 ctx.duration = 0.15
@@ -979,7 +1068,7 @@ final class WindowSwitcher {
 
     private func panelLayout() -> (NSRect, SwitcherView) {
         typealias M = SwitcherMetrics
-        let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
+        let screen = openScreen ?? NSScreen.main
         let space = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 700)
         let style = Settings.shared.switcherStyle
         let layout = M.layout(windows: model.filtered, in: space, style: style, search: model.searchMode)
@@ -1020,12 +1109,16 @@ final class WindowSwitcher {
         searchKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.isOpen, self.model.searchMode, event.window === self.panel,
                   self.panel?.isKeyWindow == true else { return event }
+            let modifiers = event.modifierFlags
+            if WindowSwitchLogic.isVoiceOverChord(control: modifiers.contains(.control),
+                                                  option: modifiers.contains(.option)) { return event }
             let key = Int(event.keyCode)
             if let editor = self.panel?.firstResponder as? NSTextView,
                editor.hasMarkedText() || key == kVK_LeftArrow || key == kVK_RightArrow { return event }
             if self.model.selected < 0, !self.model.filtered.isEmpty,
                [kVK_Tab, kVK_UpArrow, kVK_DownArrow].contains(key) {
                 self.model.selected = 0
+                self.announceSelection()
                 return nil
             }
             if key == kVK_Escape { self.close(commit: false); return nil }
@@ -1035,10 +1128,12 @@ final class WindowSwitcher {
                 if Settings.shared.switcherStyle != .thumbnails || self.cardFrames.count != self.model.filtered.count {
                     if let next = WindowSwitchLogic.step(self.model.selected, count: self.model.filtered.count, backwards: key == kVK_UpArrow) {
                         self.model.selected = next
+                        self.announceSelection()
                     }
                 } else if let next = PlacementAssistLayout.verticalNeighbor(frames: self.cardFrames, from: self.model.selected,
                                                                            down: key == kVK_DownArrow) {
                     self.model.selected = next
+                    self.announceSelection()
                 }
                 return nil
             }
@@ -1046,6 +1141,7 @@ final class WindowSwitcher {
             if backwards || key == kVK_RightArrow || key == kVK_Tab {
                 if let next = WindowSwitchLogic.step(self.model.selected, count: self.model.filtered.count, backwards: backwards) {
                     self.model.selected = next
+                    self.announceSelection()
                 }
                 return nil
             }
@@ -1062,6 +1158,7 @@ final class WindowSwitcher {
 
     private func hideOverlay() {
         previewTask?.cancel(); previewTask = nil
+        WindowSwitcherPreviewCache.shared.overlay = nil
         overlay?.orderOut(nil); overlay = nil
     }
 
@@ -1078,8 +1175,8 @@ final class WindowSwitcher {
                   self.model.filtered[self.model.selected].id == window.id else { return }
             let captured = await WindowSwitcherPreviewCache.captureSelected(id: window.id)
             guard !Task.isCancelled, self.isOpen, self.generation == currentGeneration else { return }
-            let image = captured ?? WindowSwitcherPreviewCache.shared.image(for: window.id)
-            guard !Task.isCancelled, let image, !(window.minimized && image.size == .zero) else { return }
+            guard let image = captured, !(window.minimized && image.size == .zero) else { return }
+            WindowSwitcherPreviewCache.shared.overlay = (window.id, { [weak self] in self?.hideOverlay() })
             self.showOverlay(window: window, image: image)
         }
     }
@@ -1124,6 +1221,7 @@ final class WindowSwitcher {
     }
 
     private func stopInput() {
+        if let pendingEscape { NSEvent.removeMonitor(pendingEscape); self.pendingEscape = nil }
         if let searchKeyMonitor { NSEvent.removeMonitor(searchKeyMonitor); self.searchKeyMonitor = nil }
         if let searchMouseMonitor { NSEvent.removeMonitor(searchMouseMonitor); self.searchMouseMonitor = nil }
         if let searchResignObserver { NotificationCenter.default.removeObserver(searchResignObserver); self.searchResignObserver = nil }
@@ -1134,36 +1232,52 @@ final class WindowSwitcher {
         releaseTimer?.invalidate(); releaseTimer = nil
     }
 
-    private func close(commit: Bool) {
+    private func close(commit: Bool, force: Bool = false, explicitChoice: Bool = false) {
         guard isOpen else { return }
-        if commit && model.searchMode && !model.filtered.indices.contains(model.selected) { return }
-        if commit && model.loading && !model.filtered.indices.contains(model.selected) {
-            pendingCommit = true
+        let highlighted = model.filtered.indices.contains(model.selected) ? model.filtered[model.selected] : nil
+        if commit && model.searchMode && !pending.isWaiting && highlighted == nil { return }
+        // Only the full list identifies windows reliably: a quick release waits for it
+        // (a few ms). `force` is the fallback; activation then refuses ambiguous targets.
+        if commit && model.loading && !force {
+            let shown = WindowCardFilter.canChoosePartial(partial: partialList, searching: model.searchMode,
+                cards: model.filtered.count, touched: model.touched,
+                elapsed: openedAt.map { ProcessInfo.processInfo.systemUptime - $0 })
+            guard pending.wait(highlighted: highlighted, cards: model.filtered.count,
+                               searching: model.searchMode, shown: shown, explicitChoice: explicitChoice) else { return }
             commandTap.suspendSession()
             hideAndStopInput()
+            // Passive: Esc still reaches the front app and also cancels the waiting commit.
+            pendingEscape = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard !WindowSwitchLogic.isVoiceOverChord(control: event.modifierFlags.contains(.control),
+                                                         option: event.modifierFlags.contains(.option)) else { return }
+                if self?.pending.isCancelKey(Int(event.keyCode)) == true { self?.close(commit: false) }
+            }
             let currentGeneration = generation
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
-                guard let self, self.generation == currentGeneration, self.pendingCommit else { return }
-                self.close(commit: self.model.filtered.indices.contains(self.model.selected))
+                guard let self, self.generation == currentGeneration, self.pending.isWaiting else { return }
+                let now = self.model.filtered.indices.contains(self.model.selected)
+                    ? self.model.filtered[self.model.selected] : nil
+                self.close(commit: self.pending.commits(highlighted: shown ? now : nil), force: true)
             }
             return
         }
+        let chosen = pending.card(full: model.windows, highlighted: highlighted) { $0.pid == $1.pid && $0.id == $1.id }
         isOpen = false
         hideOverlay()
         commandTap.endSession()
-        pendingCommit = false
+        pending = .init()
         generation += 1
         WindowSwitcherPreviewCache.shared.endSession()
         model.previews = [:]
         stopInput()
         // Start activating before the panel goes away, so the AX work does not wait for it
         // and the chosen window appears as the panel disappears (no gap / flash).
-        if commit, model.filtered.indices.contains(model.selected) {
-            let window = model.filtered[model.selected]
+        if commit, let window = chosen {
             record(window.id < 0xF0000000 ? .id(window.id) : .frame(window.pid, window.frame))
             let request = generation
+            let epoch = activationEpoch // written only on the main queue
             activationQueue.async { [weak self] in
-                SwitchWindowCatalog.activate(window) { [weak self] in self?.isCurrentGeneration(request) == true }
+                SwitchWindowCatalog.activate(window) { [weak self] in self?.activationIsCurrent(request, epoch: epoch) == true }
             }
         }
         dismiss(panel)
@@ -1190,20 +1304,28 @@ final class WindowSwitcher {
         if mru.count > 100 { mru.removeLast(mru.count - 100) }
     }
 
-    private func resolve(_ history: [FocusRecord], in windows: [SwitchWindow]) -> [CGWindowID] {
+    private func resolve(_ history: [FocusRecord], in windows: [SwitchWindow], byID: [CGWindowID: SwitchWindow]) -> [CGWindowID] {
+        var seen = Set<CGWindowID>()
         var result: [CGWindowID] = []
         for item in history {
             let id: CGWindowID?
             switch item {
-            case .id(let value): id = windows.contains { $0.id == value } ? value : nil
+            case .id(let value): id = byID[value]?.id
             case .frame(let pid, let frame):
-                id = windows.filter { $0.pid == pid }
-                    .map { window in
-                        (window.id, abs(window.frame.minX - frame.minX) + abs(window.frame.minY - frame.minY)
-                         + abs(window.frame.width - frame.width) + abs(window.frame.height - frame.height))
-                    }.min { $0.1 < $1.1 }.flatMap { $0.1 < 60 ? $0.0 : nil }
+                // Strict comparison preserves the first match on ties and the 60-point cutoff.
+                var closest: CGWindowID?
+                var bestDistance: CGFloat = 60
+                for window in windows where window.pid == pid {
+                    let distance = abs(window.frame.minX - frame.minX) + abs(window.frame.minY - frame.minY)
+                        + abs(window.frame.width - frame.width) + abs(window.frame.height - frame.height)
+                    if distance < bestDistance {
+                        bestDistance = distance
+                        closest = window.id
+                    }
+                }
+                id = closest
             }
-            if let id, !result.contains(id) { result.append(id) }
+            if let id, seen.insert(id).inserted { result.append(id) }
         }
         return result
     }

@@ -9,6 +9,15 @@ public enum SettingValue: Equatable {
 public enum SystemSettingID: String, CaseIterable {
     case tiledMargins, cornerRadius
 
+    /// Interprets a stored preference. Outer nil = present with a type Tunluk can't preserve; inner nil = absent.
+    public func parse(_ raw: Any?) -> SettingValue?? {
+        guard let raw else { return .some(nil) }
+        switch self {
+        case .tiledMargins: return (raw as? Bool).map { .bool($0) }
+        case .cornerRadius: return (raw as? NSNumber).map { .number($0.doubleValue) }
+        }
+    }
+
     /// Terminal command that sets the setting to `value` (nil = remove the key).
     public func manualCommand(for value: SettingValue?) -> String {
         let target: String
@@ -58,11 +67,14 @@ public struct SettingRecord: Equatable {
         return pending
     }
 
-    /// Begin a new chain when an external edit superseded our last verified write.
+    /// Begin a new chain when an external edit superseded our last write. An unverified (pending) write that
+    /// is visibly in place keeps its original; an original that was never known stays unknown.
     public static func next(existing: SettingRecord?, before: SettingValue?, written: SettingValue?) -> SettingRecord {
-        guard let existing, existing.verified, existing.writtenKnown, existing.written == before else {
-            return SettingRecord(original: before, written: written)
-        }
+        let fresh = SettingRecord(original: before, written: written)
+        guard let existing else { return fresh }
+        if existing.writtenKnown && existing.written != before { return fresh }
+        // 0.7.x records without a written value, or with guessed ones, are no proof the key is still ours.
+        if existing.originalKnown && (!existing.writtenKnown || !existing.acceptedWritten.isEmpty) { return fresh }
         return SettingRecord(original: existing.original, originalKnown: existing.originalKnown, written: written)
     }
 
@@ -195,6 +207,27 @@ public enum SystemSettingRestore {
         }
         store.setRecord(id, nil)
         return needsConsent ? .restoredLegacy : .restored
+    }
+
+    /// The record (original + intended value) is saved BEFORE the write: a write can throw after it changed
+    /// something, and nothing may go untracked.
+    public static func write(_ id: SystemSettingID, _ written: SettingValue?, store: SystemSettingStore) throws {
+        let previous = store.record(id)
+        let before = store.read(id)
+        guard before != written else { return }
+        let attempted = SettingRecord.next(existing: previous, before: before, written: written)
+        var pending = attempted
+        pending.verified = false
+        store.setRecord(id, pending)
+        do {
+            try store.write(id, written)
+            store.setRecord(id, attempted.afterVerifiedWrite(id, previous: previous, before: before))
+        } catch {
+            // The key may or may not have changed: re-read it and keep the record that matches reality.
+            let unchanged = previous.flatMap { $0.written == before ? $0 : nil }
+            store.setRecord(id, SettingRecord.afterFailedWrite(previous: unchanged, attempted: attempted, current: store.read(id)))
+            throw error
+        }
     }
 
     public static func restoreAll(store: SystemSettingStore) -> [(id: SystemSettingID, outcome: SettingRestoreOutcome)] {

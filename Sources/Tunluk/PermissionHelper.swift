@@ -10,7 +10,7 @@ enum PermissionCopy {
     static var modern: Bool { false }
 
     static var controlTitle: String {
-        modern ? L("App control", "Uygulama denetimi", "App 控制")
+        modern ? L("App control", "Uygulama denetimi", "应用控制")
                : L("Accessibility", "Erişilebilirlik")
     }
 
@@ -24,7 +24,7 @@ enum PermissionCopy {
     static var controlHelp: String {
         L("Choose the apps whose windows you want to manage. macOS requests control of those apps.",
           "Pencerelerini yönetmek istediğin uygulamaları seç. macOS bu uygulamaları denetlemek için izin ister.",
-          "选择要管理窗口的 App。macOS 会请求控制这些 App 的权限。")
+          "选择要管理窗口的应用。macOS 会请求控制这些应用的权限。")
     }
 
     static var settings: String {
@@ -38,11 +38,11 @@ enum PermissionCopy {
     }
 
     static var scopeWarning: String {
-        L("Update Tunluk to check app access", "Uygulama izinlerini görmek için Tunluk’u güncelle", "请更新 Tunluk 以检查 App 权限")
+        L("Update Tunluk to check app access", "Uygulama izinlerini görmek için Tunluk’u güncelle", "请更新 Tunluk 以检查应用权限")
     }
 
     static var limited: String {
-        L("Access to selected apps", "Seçilen uygulamalara erişim", "仅限所选 App")
+        L("Access to selected apps", "Seçilen uygulamalara erişim", "仅限所选应用")
     }
 }
 
@@ -89,7 +89,7 @@ final class PermissionHelper {
             let canAdd = Permissions.isLimited
             alert.informativeText = canAdd ? PermissionCopy.controlHelp :
                 L("Review Tunluk’s access in Privacy & Security.", "Tunluk’un izinlerini Gizlilik ve Güvenlik’te incele.", "在“隐私与安全性”中检查 Tunluk 的权限。")
-            if canAdd { alert.addButton(withTitle: L("Add apps", "Uygulama ekle", "添加 App")) }
+            if canAdd { alert.addButton(withTitle: L("Add apps", "Uygulama ekle", "添加应用")) }
             alert.addButton(withTitle: PermissionCopy.settings)
             alert.addButton(withTitle: L("Cancel", "Vazgeç", "取消")).keyEquivalent = "\u{1b}"
             let answer = alert.runModal()
@@ -118,7 +118,7 @@ final class PermissionHelper {
         }
         guard !ids.isEmpty else {
             let alert = NSAlert()
-            alert.messageText = L("Select valid apps other than Tunluk.", "Tunluk dışındaki geçerli uygulamaları seç.", "请选择 Tunluk 以外的有效 App。")
+            alert.messageText = L("Select valid apps other than Tunluk.", "Tunluk dışındaki geçerli uygulamaları seç.", "请选择 Tunluk 以外的有效应用。")
             alert.runModal()
             return
         }
@@ -127,7 +127,7 @@ final class PermissionHelper {
         show(.accessibility, targets: ids, fromOnboarding: fromOnboarding)
     }
 
-    func registerAccessibility() {
+    private func registerAccessibility() {
         guard !PermissionCopy.modern else { return }
         let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
         _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
@@ -274,7 +274,7 @@ private struct PermissionPanelView: View {
             if granted { return PermissionCopy.limited }
             return L("No prompt? In Privacy & Security, review Tunluk and allow only selected apps.",
                      "İstek görünmüyorsa Gizlilik ve Güvenlik’te Tunluk’u bul ve yalnızca seçtiğin uygulamalara izin ver.",
-                     "没有提示？请在“隐私与安全性”中检查 Tunluk，仅允许所选 App。")
+                     "没有提示？请在“隐私与安全性”中检查 Tunluk，仅允许所选应用。")
         }
         return L("Drop it in the Accessibility list (or press + and pick Tunluk in Applications), then turn it on.", "Erişilebilirlik listesine bırak (ya da + ile Uygulamalar’dan Tunluk’u seç), sonra anahtarı aç.", "拖到“辅助功能”列表中（或点按 + 并在“应用程序”中选择 Tunluk），然后打开对应开关。")
     }
@@ -332,11 +332,13 @@ private struct PermissionPanelView: View {
         .overlay(alignment: .topTrailing) {
             Button(action: close) {
                 Image(systemName: "xmark").font(BrandFont.text(10, .semibold))
-                    .frame(width: 22, height: 22)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
             }
+            .accessibilityLabel(L("Close", "Kapat", "关闭"))
             .buttonStyle(.plain)
             .foregroundColor(.white.opacity(0.65))
-            .padding(10)
+            .padding(9)
         }
     }
 }
@@ -360,6 +362,7 @@ private final class AppIconDragView: NSView, NSDraggingSource {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         wantsLayer = true
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
         let animation = CABasicAnimation(keyPath: "opacity")
         animation.fromValue = 0.72
         animation.toValue = 1.0

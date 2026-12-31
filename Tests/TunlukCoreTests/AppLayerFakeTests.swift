@@ -20,6 +20,8 @@ final class AppLayerFakeTests: XCTestCase {
     private struct Neighbor: LinkedNeighbor {
         let window = Writer()
         var last = CGRect(x: 0, y: 0, width: 100, height: 100)
+        let pid: Int32 = 1
+        var loss: NeighborLoss?
     }
     private let frame = CGRect(x: 12, y: 30, width: 130, height: 140)
 

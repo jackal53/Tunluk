@@ -12,6 +12,8 @@ final class KeyboardTilingController {
     private var source: CFRunLoopSource?
     private var swallowedKeyDown: Set<Int64> = []
     private let ownPID = ProcessInfo.processInfo.processIdentifier
+    /// Accessibility was found revoked while the tap was running.
+    var onRevoked: (() -> Void)?
 
     init(settings: Settings, drag: DragController) {
         self.settings = settings
@@ -63,8 +65,13 @@ final class KeyboardTilingController {
     private func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
-            if let port { CGEvent.tapEnable(tap: port, enable: true) }
             swallowedKeyDown.removeAll()
+            if InputTapPolicy.mayReenable(trusted: Permissions.isTrusted) {
+                if let port { CGEvent.tapEnable(tap: port, enable: true) }
+            } else {
+                remove()
+                DispatchQueue.main.async { [weak self] in self?.onRevoked?() }
+            }
             return false
         case .keyDown:
             let key = event.getIntegerValueField(.keyboardEventKeycode)

@@ -113,7 +113,11 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                          #selector(openAccessibility), symbol: "exclamationmark.triangle.fill", tint: .systemOrange)
             menu.addItem(w)
         }
-        if #available(macOS 14, *), !CGPreflightScreenCaptureAccess() {
+        if #available(macOS 14, *), !CGPreflightScreenCaptureAccess(),
+           PreviewPolicy.thumbnailsNeeded(switcherEnabled: settings.switcherEnabled,
+                                          switcherShowsThumbnails: settings.switcherStyle == .thumbnails,
+                                          previewSelected: settings.switcherPreviewSelected,
+                                          placementAssist: settings.snapAssistEnabled) {
             menu.addItem(item(L("Allow window thumbnails…", "Pencere küçük resimleri için izin ver…"),
                               #selector(openScreenRecording), symbol: "rectangle.on.rectangle"))
         }

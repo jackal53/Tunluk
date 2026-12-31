@@ -100,6 +100,8 @@ final class DragController {
         let initial: CGRect
         let edge: Edge
         var last: CGRect
+        var loss: NeighborLoss?
+        var pid: pid_t { window.pid }
     }
     private var links: [Link] = []
     private var linkedPIDsWithEnhancedUI: Set<pid_t> = []
@@ -297,14 +299,40 @@ final class DragController {
         if let id = windowID, let source = WindowServer.info(id), source.pid == pid, canControl(pid) {
             changed = store.updateSnappedFrame(windowID: id, to: source.bounds) || changed
         }
-        for l in links {
-            if canControl(l.window.pid), WindowServer.info(l.id)?.pid == l.window.pid, let f = l.window.frame { changed = store.updateSnappedFrame(windowID: l.id, to: f) || changed }
+        let settled = LinkedResizeStep.settle(links, server: { l in
+            guard canControl(l.pid), let info = WindowServer.info(l.id), info.pid == l.pid else { return nil }
+            return info.bounds
+        }, read: { $0.window.readFrame() })
+        for (l, actual) in settled.frames {
+            changed = store.updateSnappedFrame(windowID: l.id, to: actual) || changed
+            if case .unresponsive(let late) = l.loss, !Geometry.isNear(late, actual) {
+                followLateWrite(id: l.id, pid: l.pid, recorded: actual, late: late)
+            }
         }
         if changed { persistStore() }
-        linkedPIDsWithEnhancedUI.forEach { AXWindow.enableEnhancedUI(pid: $0) }
+        for pid in linkedPIDsWithEnhancedUI {
+            if settled.unresponsive.contains(pid) || AXWindow.enableEnhancedUI(pid: pid) == .unresponsive {
+                AXWindow.enableEnhancedUILater(pid: pid)
+            }
+        }
         linkedPIDsWithEnhancedUI.removeAll()
         links.removeAll()
         resizing = false
+    }
+
+    /// The unanswered write may still land when the app wakes up. Only the window server is asked.
+    private func followLateWrite(id: CGWindowID, pid: pid_t, recorded: CGRect, late: CGRect,
+                                 delays: [TimeInterval] = [1, 2, 4, 8, 16]) {
+        guard let delay = delays.first else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, let stored = self.store.record(for: id)?.snappedFrame,
+                  let info = WindowServer.info(id), info.pid == pid else { return }
+            if LinkedResizeStep.adoptsLateWrite(server: info.bounds, stored: stored, recorded: recorded, late: late) {
+                if self.store.updateSnappedFrame(windowID: id, to: info.bounds) { self.persistStore() }
+            } else if stored == recorded {
+                self.followLateWrite(id: id, pid: pid, recorded: recorded, late: late, delays: Array(delays.dropFirst()))
+            }
+        }
     }
 
     /// Shows/hides the layout panel; returns true while one of its cells is the target.
@@ -732,11 +760,16 @@ final class DragController {
     // AXWindow.find can return a nearby same-size sibling. Require a single
     // current CG match for the measured AX frame, including the requested ID.
     private func uniqueFrame(_ win: AXWindow, id: CGWindowID) -> CGRect? {
-        guard let frame = win.frame, !frame.isEmpty else { return nil }
+        guard let frame = win.frame, isUnique(frame, pid: win.pid, id: id) else { return nil }
+        return frame
+    }
+
+    private func isUnique(_ frame: CGRect, pid: pid_t, id: CGWindowID) -> Bool {
+        guard !frame.isEmpty else { return false }
         let matches = WindowServer.onScreenNormalWindows(excludingPID: ownPID).filter {
-            $0.pid == win.pid && Geometry.isNear($0.bounds, frame)
+            $0.pid == pid && Geometry.isNear($0.bounds, frame)
         }
-        return matches.count == 1 && matches.first?.id == id ? frame : nil
+        return matches.count == 1 && matches.first?.id == id
     }
 
     private func original(id: CGWindowID, frame: CGRect, pid: pid_t) -> CGRect {
@@ -757,6 +790,7 @@ final class DragController {
         var delivered = false
         var constrainedSize: CGSize?
         var acceptedSize = false
+        var stall = StallCounter()
         func fixedSize(_ win: AXWindow) -> Bool {
             var settable: DarwinBoolean = false
             return AXUIElementIsAttributeSettable(win.element, kAXSizeAttribute as CFString, &settable) == .success
@@ -771,22 +805,42 @@ final class DragController {
                 if !delivered { completion(nil) }
                 return
             }
-            var frame = owner.uniqueFrame(win, id: id)
+            // Nothing more is asked in this pass once a request goes unanswered.
+            var unanswered = false
+            func heard(_ result: WriteResult) -> Bool {
+                if result == .unresponsive { unanswered = true }
+                return !unanswered
+            }
+            func measure() -> CGRect? {
+                guard !unanswered else { return nil }
+                let read = win.readFrame()
+                return heard(read.result) ? read.frame : nil
+            }
+            var frame = measure().flatMap { owner.isUnique($0, pid: win.pid, id: id) ? $0 : nil }
             if let current = frame, !Geometry.isNear(current, target) {
-                win.withEnhancedUIDisabled {
-                    win.setPosition(target.origin)
-                    acceptedSize = win.setSize(target.size)
-                    win.setPosition(target.origin)
+                let wasOn = AXWindow.disableEnhancedUI(pid: win.pid)
+                if heard(win.writePosition(target.origin)) {
+                    let sized = win.writeSize(target.size)
+                    acceptedSize = sized == .applied
+                    if heard(sized) { _ = heard(win.writePosition(target.origin)) }
                 }
-                frame = win.frame
+                frame = measure()
                 if let measured = frame, !Geometry.isNear(measured, target) {
                     let origin = LayoutEngine.anchoredOrigin(for: measured.size, target: target, zone: zone,
                                                              visible: display.visibleFrame)
-                    if origin != measured.origin {
-                        win.setPosition(origin)
-                        frame = win.frame
+                    if origin != measured.origin, heard(win.writePosition(origin)) {
+                        frame = measure()
                     }
                 }
+                if wasOn {
+                    if unanswered { AXWindow.enableEnhancedUILater(pid: win.pid) }
+                    else { AXWindow.enableEnhancedUI(pid: win.pid) }
+                }
+            }
+            // One slow answer may be a busy app; two passes in a row means it is stuck.
+            if stall.giveUp(unanswered: unanswered) {
+                if !delivered { completion(nil) }
+                return
             }
             var verified: CGRect?
             if let actual = frame, !actual.isEmpty, let server = WindowServer.info(id), server.pid == win.pid,

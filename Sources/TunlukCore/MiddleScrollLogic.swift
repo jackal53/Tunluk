@@ -57,6 +57,27 @@ public enum MiddleScrollLogic {
         return (offset < 0 ? -1 : 1) * min((d * 8 + d * d * 0.05) * boost(held: held), maxSpeed)
     }
 
+    /// Sample the boost at the middle of each interval, including the first
+    /// interval after starting or reversing. A full-frame delay costs more
+    /// distance at 60 Hz than at 165 Hz.
+    public struct VerticalRamp {
+        public private(set) var heading: CGFloat = 0
+        private var held: Double = 0
+
+        public init() {}
+
+        public mutating func speed(offset: CGFloat, dt: Double) -> CGFloat {
+            let side: CGFloat = abs(offset) > MiddleScrollLogic.deadZone ? (offset < 0 ? -1 : 1) : 0
+            if side != heading { held = 0 }
+            heading = side
+            guard side != 0 else { return 0 }
+            let duration = max(0, dt)
+            let midpoint = held + duration / 2
+            held = min(MiddleScrollLogic.rampTime, held + duration)
+            return MiddleScrollLogic.speed(offset: offset, held: midpoint)
+        }
+    }
+
     /// Exponential approach, independent of the frame rate.
     public static func ease(_ current: CGFloat, to target: CGFloat, dt: Double, tau: Double) -> CGFloat {
         current + (target - current) * CGFloat(1 - exp(-dt / tau))

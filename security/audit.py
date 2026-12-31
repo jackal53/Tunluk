@@ -47,8 +47,25 @@ CHECKS = {
     'metadata': rb'GPS[L]atitude|GPS[L]ongitude|dc[:]creator|photoshop[:]AuthorsPosition',
 }
 # Deliberate credits. Only these exact texts are exempt, from the annotation and email rules.
-CREDITS = re.compile(rb'Made[ ]by (?:JK|AliK)(?=[.",\\\x00])|Signed[ ]by JK(?= )|For the[ ]curious minds who look(?= )|this little Easter[ ]egg(?= )'
-                     rb'|Co-Authored-By[:] Claude Sonnet 5[.]5(?: <noreply@anthropic[.]com>)?(?=\n|$)', re.I)
+CREDITS = re.compile(rb'Made[ ]by AliK(?=[.",\\\x00])', re.I)
+# Retired credits survive only in Git history; current files and packages must not carry them.
+OLD_CREDITS = re.compile(rb'Made[ ]by JK(?=[.",\\\x00])|Signed[ ]by JK(?= )|For the[ ]curious minds who look(?= )'
+                         rb'|this little Easter[ ]egg(?= )|Made[ ]by Ali[ ]K[.](?=")|made[ ]by a graphic designer(?=,)', re.I)
+# Exact public identities, exempt only as commit author, committer or co-author lines.
+NOREPLY = (rb'(?:159707948[+]jackal53@users[.]noreply[.]github[.]com'
+           rb'|297073279[+]AeroCrafter@users[.]noreply[.]github[.]com)')
+IDENTITY = re.compile(rb'^((?:author|committer) [^<>\n]*<)(' + NOREPLY + rb')(?=> \d+ [+-]\d{4}$)', re.M)
+TRAILER = re.compile(rb'^Co-Authored-By[:] (?:Claude (?:Opus 5[.][56]|Sonnet 5[.][56]) <noreply@anthropic[.]com>'
+                     rb'|AeroCrafter <297073279[+]AeroCrafter@users[.]noreply[.]github[.]com>)$', re.I | re.M)
+# The owner's README wording, exempt only as this exact sentence in that file.
+README_CREDIT = (b'Tunluk was made ' b'by a graphic designer, working with Claude, who wanted every window '
+                 b'to land exactly where it was meant to.')
+
+
+def commit_payload(data):
+    head, gap, message = data.partition(b'\n\n')
+    head = IDENTITY.sub(lambda m: m[1] + b' ' * len(m[2]), head)
+    return TRAILER.sub(lambda m: b' ' * len(m[0]), head + gap + message)
 
 
 CHECKS = {name: re.compile(pattern, re.I) for name, pattern in CHECKS.items()}
@@ -76,9 +93,14 @@ class Review:
                 continue
             payload = data
             if name in ('annotation', 'email'):
-                payload = CREDITS.sub(
-                    lambda m: m.group() if scope != 'commit' and m.group().lower().startswith(b'co-authored')
-                    else b' '*len(m.group()), data)
+                if scope == 'commit':
+                    payload = commit_payload(payload)
+                blank = lambda m: b' ' * len(m.group())
+                payload = CREDITS.sub(blank, payload)
+                if scope == 'current' and label == b'README.md':
+                    payload = payload.replace(README_CREDIT, b' ' * len(README_CREDIT))
+                if scope in ('history', 'commit'):
+                    payload = OLD_CREDITS.sub(blank, payload)
             # Retina asset name embedded by tiffutil. Keep all other matches.
             if name == 'email':
                 payload = re.sub(rb'(?<![\w.+-])background@2x[.]png(?![\w.-])', b' '*17, payload)
@@ -182,8 +204,15 @@ class Review:
         except subprocess.CalledProcessError:
             self.issues[scope, 'gatekeeper'] += 1
 
+    def licence(self, scope, path):
+        source = ROOT / 'LICENSE'
+        if (path.is_symlink() or not path.is_file() or not source.is_file()
+                or path.read_bytes() != source.read_bytes()):
+            self.issues[scope, 'license'] += 1
+
     def artifacts(self, app, dmg, public=False):
         self.tree('app', app)
+        self.licence('app', app / 'Contents/Resources/LICENSE')
         try:
             run('codesign', '--verify', '--deep', '--strict', app)
         except subprocess.CalledProcessError:
@@ -213,6 +242,7 @@ class Review:
                             or any(p.suffix.lower() == '.app' and p != mount / app.name
                                    for p in mount.rglob('*'))):
                         self.issues['dmg', 'unexpected-layout'] += 1
+                    self.licence('dmg', mount / app.name / 'Contents/Resources/LICENSE')
                     self.tree('dmg', mount)
                     self.secrets(mount)
                     self.network('dmg', network_audit.audit_app(mount / app.name))

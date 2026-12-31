@@ -4,7 +4,7 @@
 
 <p align="center">Tunluk is a macOS menu bar app for arranging windows and switching between them.</p>
 
-<p align="center"><a href="https://github.com/jackal53/Tunluk/releases/download/v0.7.12/Tunluk-0.7.12.dmg"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/button.svg"><source media="(prefers-color-scheme: light)" srcset="docs/images/button-light.svg"><img src="docs/images/button-light.svg" width="208" alt="Download for Mac"></picture></a></p>
+<p align="center"><a href="https://github.com/jackal53/Tunluk/releases/download/v0.8.0/Tunluk-0.8.0.dmg"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/button.svg"><source media="(prefers-color-scheme: light)" srcset="docs/images/button-light.svg"><img src="docs/images/button-light.svg" width="208" alt="Download for Mac"></picture></a></p>
 
 <p align="center">
   <a href="https://github.com/jackal53/Tunluk/releases/latest"><img src="https://img.shields.io/github/v/release/jackal53/Tunluk?label=release&color=F08A24" alt="Latest release"></a>
@@ -14,7 +14,7 @@
   <a href="https://github.com/jackal53/Tunluk/stargazers"><img src="https://img.shields.io/github/stars/jackal53/Tunluk?style=flat&color=FFD33D" alt="GitHub stars"></a>
 </p>
 
-<p align="center"><strong>Tunluk 0.8.0 · Build 60 (source preview)</strong> · macOS 13+ · Apple Silicon · <a href="LICENSE">GPLv3</a> · <a href="#installation">Installation</a></p>
+<p align="center"><strong>Latest release: Tunluk 0.8.0</strong> · macOS 13+ · Apple Silicon · <a href="LICENSE">GPLv3</a> · <a href="#installation">Installation</a></p>
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/demo.gif"><source media="(prefers-color-scheme: light)" srcset="docs/images/demo-light.gif"><img src="docs/images/demo-light.gif" width="560" alt="A window snaps to the left edge, snap assist fills the other side, the Snap Bar builds a three-window layout, the middle button scrolls a page, and Command Tab switches windows"></picture></p>
 
@@ -27,21 +27,21 @@
 Tunluk was made by a graphic designer, working with Claude, who wanted every window to land exactly where it was meant to.
 
 - **Precise.** Seven considered layouts, a live preview before you release, and a window that returns to its old size when you drag it away.
-- **Complete.** The Command+Tab switcher lists every window, not just every app, each with a live preview.
+- **Window switching.** Use Command+Tab to choose a specific window, even when several belong to the same app. Previews are optional.
 - **Quiet.** Public macOS APIs only, no network, no analytics, free under GPLv3.
 
 If Tunluk saves you a few clicks, a ⭐ helps other Mac users find it.
 
 ## Installation
 
-The download links on this page install the stable 0.7.12 release. Build 60 is a source preview.
+**New in 0.8.0 (build 65)** · The switcher shows confirmed windows while it checks the rest. It also improves selection between similar windows and clears cached previews when sharing is blocked. See the [changelog](CHANGELOG.md) for details.
 
-1. [Download Tunluk 0.7.12 for Mac](https://github.com/jackal53/Tunluk/releases/download/v0.7.12/Tunluk-0.7.12.dmg) and open the DMG.
+1. [Download Tunluk 0.8.0 for Mac](https://github.com/jackal53/Tunluk/releases/download/v0.8.0/Tunluk-0.8.0.dmg) and open the DMG.
 2. Drag **Tunluk** into **Applications**, then open it from there.
 3. Grant **Accessibility** access so Tunluk can move and resize windows.
 4. On macOS 14 or later, you can also allow **Screen Recording** for window previews. Without it, the switcher shows app icons instead.
 
-> **First launch** · Tunluk 0.7.12 uses an ad hoc signature and has no Apple Developer ID signature or notarization. macOS may block it from opening. See [Apple’s guide to opening apps safely](https://support.apple.com/en-us/102445).
+> **First launch** · Tunluk 0.8.0 uses an ad hoc signature and has no Apple Developer ID signature or notarization. macOS may block it from opening. See [Apple’s guide to opening apps safely](https://support.apple.com/en-us/102445).
 
 ## Using Tunluk
 

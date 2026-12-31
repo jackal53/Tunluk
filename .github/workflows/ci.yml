@@ -40,3 +40,12 @@ jobs:
         run: python3 -m unittest discover -s security -p 'test_*.py'
       - name: Network audit
         run: python3 security/network_audit.py
+      # Ad hoc packaging check only, not a release build: this SDK does not compile the
+      # macOS 27.3 permission code. scripts/preflight.sh enforces SDK 27.3 locally.
+      - name: Package app and check licence
+        env:
+          SIGN_ID: "-"
+        run: |
+          bash scripts/build_app.sh
+          cmp LICENSE build/Tunluk.app/Contents/Resources/LICENSE
+          codesign --verify --strict build/Tunluk.app

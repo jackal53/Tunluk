@@ -76,14 +76,14 @@ enum SystemWindowAppearance {
     }
 
     static func name(_ id: SystemSettingID) -> String {
-        id == .tiledMargins ? L("Tiled window margins", "Döşenmiş pencere boşlukları")
-            : L("Window corner radius", "Pencere köşe yarıçapı")
+        id == .tiledMargins ? L("Tiled window margins", "Döşenmiş pencere boşlukları", "平铺窗口间距")
+            : L("Window corner radius", "Pencere köşe yarıçapı", "窗口圆角半径")
     }
 
     private static func describe(_ value: SettingValue?) -> String {
         switch value {
-        case nil: return L("Key absent", "Anahtar yok")
-        case .bool(let on)?: return on ? L("On", "Açık") : L("Off", "Kapalı")
+        case nil: return L("Key absent", "Anahtar yok", "键不存在")
+        case .bool(let on)?: return on ? L("On", "Açık", "开") : L("Off", "Kapalı", "关")
         case .number(let n)?: return String(n)
         }
     }
@@ -95,9 +95,10 @@ enum SystemWindowAppearance {
                 let alert = NSAlert()
                 alert.messageText = name(id)
                 alert.informativeText = L("Tunluk could not verify its previous change. Current value: \(describe(review.current)). Restore to \(describe(review.target))?",
-                                          "Tunluk önceki değişikliği doğrulayamadı. Şu anki değer: \(describe(review.current)). Geri yüklenecek değer: \(describe(review.target)).")
-                alert.addButton(withTitle: L("Keep current", "Mevcut değeri koru"))
-                alert.addButton(withTitle: L("Restore", "Geri yükle"))
+                                          "Tunluk önceki değişikliği doğrulayamadı. Şu anki değer: \(describe(review.current)). Geri yüklenecek değer: \(describe(review.target)).",
+                                          "Tunluk 无法验证此前的更改。当前值：\(describe(review.current))。要恢复为 \(describe(review.target)) 吗？")
+                alert.addButton(withTitle: L("Keep current", "Mevcut değeri koru", "保留当前值"))
+                alert.addButton(withTitle: L("Restore", "Geri yükle", "恢复"))
                 switch alert.runModal() {
                 case .alertFirstButtonReturn: return false
                 case .alertSecondButtonReturn: return true
@@ -124,6 +125,7 @@ enum SystemWindowAppearance {
             }
         }
         func write(_ id: SystemSettingID, _ value: SettingValue?) throws {
+            try requireKnownType(id)
             switch (id, value) {
             case (.tiledMargins, .bool(let b)?): try rawSetMargins(b)
             case (.tiledMargins, nil): try rawSetMargins(nil)
@@ -152,49 +154,46 @@ enum SystemWindowAppearance {
         }
     }
 
+    private static func stored(_ id: SystemSettingID) -> Any? {
+        switch id {
+        case .tiledMargins:
+            return CFPreferencesCopyValue(marginKey, windowManager, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        case .cornerRadius:
+            return CFPreferencesCopyValue(radiusKey, kCFPreferencesAnyApplication,
+                                          kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        }
+    }
+
+    /// Overwriting a value of an unexpected type would lose it: it could not be restored.
+    private static func requireKnownType(_ id: SystemSettingID) throws {
+        guard id.parse(stored(id)) != nil else { throw AppearancePreferenceError.unexpectedType }
+    }
+
     static var tiledMargins: Bool? {
-        CFPreferencesCopyValue(marginKey, windowManager,
-                               kCFPreferencesCurrentUser, kCFPreferencesAnyHost) as? Bool
+        if case .bool(let on)?? = SystemSettingID.tiledMargins.parse(stored(.tiledMargins)) { return on }
+        return nil
     }
 
     static var cornerRadius: Double? {
-        guard let value = CFPreferencesCopyValue(radiusKey, kCFPreferencesAnyApplication,
-                                                kCFPreferencesCurrentUser, kCFPreferencesAnyHost) as? NSNumber else { return nil }
-        return value.doubleValue
+        if case .number(let n)?? = SystemSettingID.cornerRadius.parse(stored(.cornerRadius)) { return n }
+        return nil
     }
 
     static func setTiledMargins(_ value: Bool?) throws {
-        try track(.tiledMargins, written: value.map { .bool($0) }) { try rawSetMargins(value) }
+        try track(.tiledMargins, written: value.map { .bool($0) })
     }
 
     static func setCornerRadius(_ value: Double?) throws {
         if let value, (!value.isFinite || !(0.01...40).contains(value)) {
             throw AppearancePreferenceError.invalidRadius
         }
-        try track(.cornerRadius, written: value.map { .number($0) }) { try rawSetRadius(value) }
+        try track(.cornerRadius, written: value.map { .number($0) })
     }
 
-    /// The record (original + intended value) is saved BEFORE the write: a write can throw after it changed
-    /// something, and nothing may go untracked.
-    private static func track(_ id: SystemSettingID, written: SettingValue?, write: () throws -> Void) throws {
-        let store = Store()
+    private static func track(_ id: SystemSettingID, written: SettingValue?) throws {
         guard !uninstalling else { throw AppearancePreferenceError.writeFailed }
-        let previous = store.record(id)
-        let before = store.read(id)
-        guard before != written else { return }
-        let attempted = SettingRecord.next(existing: previous, before: before, written: written)
-        var pending = attempted
-        pending.verified = false
-        store.setRecord(id, pending)
-        do {
-            try write()
-            store.setRecord(id, attempted.afterVerifiedWrite(id, previous: previous, before: before))
-        } catch {
-            // The key may or may not have changed: re-read it and keep the record that matches reality.
-            let unchanged = previous.flatMap { $0.written == before ? $0 : nil }
-            store.setRecord(id, SettingRecord.afterFailedWrite(previous: unchanged, attempted: attempted, current: store.read(id)))
-            throw error
-        }
+        try requireKnownType(id)
+        try SystemSettingRestore.write(id, written, store: Store())
     }
 
     private static func rawSetMargins(_ value: Bool?) throws {
@@ -213,12 +212,15 @@ enum SystemWindowAppearance {
 }
 
 enum AppearancePreferenceError: LocalizedError {
-    case invalidRadius, writeFailed
+    case invalidRadius, writeFailed, unexpectedType
 
     var errorDescription: String? {
         switch self {
         case .invalidRadius: return L("Enter a corner radius between 0.01 and 40.", "Köşe değeri 0,01 ile 40 arasında olmalı.")
         case .writeFailed: return L("Couldn’t save or verify the macOS setting.", "macOS ayarı kaydedilemedi veya doğrulanamadı.")
+        case .unexpectedType: return L("This macOS setting holds a value Tunluk can’t restore, so it was left unchanged.",
+                                       "Bu macOS ayarında Tunluk’un geri yükleyemeyeceği bir değer var; değiştirilmedi.",
+                                       "此 macOS 设置的值 Tunluk 无法恢复，因此未作更改。")
         }
     }
 }

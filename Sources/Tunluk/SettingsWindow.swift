@@ -306,8 +306,8 @@ final class SettingsViewModel: ObservableObject {
     func addScrollApp(never: Bool = false) {
         let panel = NSOpenPanel()
         panel.title = never
-            ? L("Choose an app to never scroll in", "Kaydırma yapılmayacak uygulamayı seç", "选择始终禁用滚动的 App")
-            : L("Choose an app to always scroll in", "Her zaman kaydırma yapılacak uygulamayı seç", "选择始终启用滚动的 App")
+            ? L("Choose an app to never scroll in", "Kaydırma yapılmayacak uygulamayı seç", "选择始终禁用滚动的应用")
+            : L("Choose an app to always scroll in", "Her zaman kaydırma yapılacak uygulamayı seç", "选择始终启用滚动的应用")
         panel.prompt = L("Add", "Ekle")
         panel.allowedContentTypes = [.application]
         panel.directoryURL = URL(fileURLWithPath: "/Applications")
@@ -355,7 +355,7 @@ enum SettingsPage: Int, CaseIterable, Identifiable {
         case .middleScroll: return L("Middle-button scrolling", "Orta tuşla kaydırma")
         case .switcher: return L("Window Switcher", "Pencere Değiştirici")
         case .system: return L("macOS System", "macOS Sistemi")
-        case .excluded: return L("Excluded Apps", "Hariç Uygulamalar")
+        case .excluded: return L("Excluded Apps", "Hariç Tutulan Uygulamalar")
         case .about: return L("About", "Hakkında")
         }
     }
@@ -365,7 +365,7 @@ enum SettingsPage: Int, CaseIterable, Identifiable {
         case .general: return L("Language, startup and the permissions Tunluk needs.", "Dil, açılış ve Tunluk’un ihtiyaç duyduğu izinler.")
         case .snap: return L("Drag a window to a screen edge and it snaps into place.", "Pencereyi ekran kenarına sürükle, yerine otursun.")
         case .middleScroll: return L("Scroll by holding the middle mouse button and moving the mouse.", "Orta fare tuşunu basılı tutup fareyi oynatarak kaydır.")
-        case .switcher: return L("Switch between individual windows, not just apps.", "Yalnızca uygulamalar arasında değil, tek tek pencereler arasında geç.")
+        case .switcher: return L("Switch between individual windows, not just apps.", "Aynı uygulamanın pencereleri arasında da geçiş yap.")
         case .system: return L("Settings for macOS’s own window tiling.", "macOS’in kendi pencere döşemesi ayarları.")
         case .excluded: return L("Apps that Tunluk leaves alone.", "Tunluk’un dokunmadığı uygulamalar.")
         case .about: return L("Version, credits and uninstall.", "Sürüm, bilgiler ve kaldırma.")
@@ -609,7 +609,7 @@ struct SettingsView: View {
 
     private var generalPage: some View {
         VStack(alignment: .leading, spacing: 20) {
-            SGroup(L("Language", "Dil")) {
+            SGroup {
                 SRow(L("Language", "Dil")) {
                     Picker("", selection: Binding(get: { language }, set: { AppLanguage.select($0) })) {
                         Text("English").tag("en")
@@ -620,9 +620,6 @@ struct SettingsView: View {
                     .accessibilityLabel(Text(L("Language", "Dil")))
                     .controlWidth()
                 }
-            }
-
-            SGroup(L("Startup", "Açılış")) {
                 SToggleRow(L("Launch at login", "Girişte başlat"),
                            help: vm.loginError, isOn: Binding(
                     get: { vm.launchAtLogin },
@@ -633,9 +630,9 @@ struct SettingsView: View {
             SGroup(L("Permissions", "İzinler")) {
                 SStatusRow(label: PermissionCopy.controlTitle,
                            help: Permissions.scopeUnavailable ? PermissionCopy.scopeWarning : PermissionCopy.modern
-                               ? L("Choose which apps Tunluk can move and resize. If a window does not respond, check its app here.",
-                                   "Tunluk’un yönetebileceği uygulamaları seç. Bir pencere taşınmıyorsa uygulamanın iznini buradan kontrol et.",
-                                   "选择允许 Tunluk 移动和调整窗口大小的 App。若窗口无响应，请检查该 App 的权限。")
+                               ? L("Choose which apps allow Tunluk to move and resize windows. Check here if a window won’t move.",
+                                   "Tunluk’un yönetebileceği uygulamaları seç. Pencere taşınmıyorsa uygulamanın iznini kontrol et.",
+                                   "选择允许 Tunluk 移动和调整窗口大小的应用。若窗口无响应，请检查该应用的权限。")
                                : L("Needed to move and resize windows.", "Pencereleri taşımak ve boyutlandırmak için gerekli."),
                            allowed: vm.trusted || vm.limited, limited: vm.limited, manage: PermissionCopy.modern || vm.limited) {
                     Permissions.openAccessibilitySettings()
@@ -648,8 +645,8 @@ struct SettingsView: View {
             if vm.tilingConflict {
                 SGroup(L("Heads-up", "Dikkat")) {
                     SRow(L("macOS edge tiling may be on", "macOS’in kendi kenar döşemesi açık olabilir"),
-                         help: L("Built-in window tiling may be on and could conflict with Tunluk. You can turn it off in Desktop & Dock settings.",
-                                 "macOS’in yerleşik pencere döşemesi açık olabilir ve Tunluk ile çakışabilir. Masaüstü ve Dock ayarlarından kapatman önerilir.")) {
+                         help: L("If it conflicts with Tunluk, turn it off in Desktop & Dock settings.",
+                                 "Tunluk ile çakışırsa Masaüstü ve Dock ayarlarından kapatabilirsin.")) {
                         Button(L("Desktop & Dock Settings", "Masaüstü ve Dock Ayarları")) {
                             Permissions.openDesktopAndDockSettings()
                         }
@@ -664,14 +661,14 @@ struct SettingsView: View {
         SGroup {
             if !vm.trusted {
                 SStatusRow(label: PermissionCopy.controlTitle,
-                           help: L("Allow window control to use snapping and scrolling.", "Yerleştirme ve kaydırma için pencere denetimine izin ver.", "请允许窗口控制以使用贴靠和滚动。"),
+                           help: L("Allow \(PermissionCopy.controlTitle) to use snapping and scrolling.", "Yerleştirme ve kaydırma için \(PermissionCopy.controlTitle) iznini ver.", "请授予\(PermissionCopy.controlTitle)权限以使用贴靠和滚动。"),
                            allowed: false) {
                     Permissions.openAccessibilitySettings()
                 }
             } else if Permissions.scopeUnavailable {
                 SInfoRow(PermissionCopy.scopeWarning, warning: true)
             } else if vm.limited {
-                SInfoRow(L("Window control is limited to selected apps.", "Pencere denetimi yalnızca seçili uygulamalarla sınırlı.", "只能控制所选 App 的窗口。"))
+                SInfoRow(L("\(PermissionCopy.controlTitle) is limited to selected apps.", "\(PermissionCopy.controlTitle) izni yalnızca seçili uygulamalarla sınırlı.", "\(PermissionCopy.controlTitle)权限仅限所选应用。"))
             }
             if !vm.enabled, let until = vm.pausedUntil {
                 let time = DateFormatter.localizedString(from: until, dateStyle: .short, timeStyle: .short)
@@ -679,7 +676,7 @@ struct SettingsView: View {
                            "Yerleştirme ve kaydırma \(time) zamanına kadar duraklatıldı. Erken devam etmek için yerleştirmeyi aç.",
                            "贴靠和滚动已暂停至 \(time)。开启贴靠即可提前恢复。"))
             } else if !vm.enabled {
-                SInfoRow(L("Snapping and scrolling are off. Enable dragging in Snapping.", "Yerleştirme ve kaydırma kapalı. Yerleştirme sayfasından sürükleyerek yerleştirmeyi aç.", "贴靠和滚动已关闭。请在贴靠页面开启拖动贴靠。"))
+                SInfoRow(L("Snapping and scrolling are off. Enable dragging in Snapping.", "Yerleştirme ve kaydırma kapalı. Yerleştirme sayfasından sürükleyerek yerleştirmeyi aç.", "贴靠和滚动已关闭。请在“窗口贴靠”中开启“拖移贴靠”。"))
             } else if vm.trusted && !Permissions.scopeUnavailable {
                 SInfoRow(vm.middleScrollEnabled
                     ? L("Snapping and scrolling enabled", "Yerleştirme ve kaydırma açık", "贴靠和滚动已启用")
@@ -747,7 +744,7 @@ struct SettingsView: View {
             .dimmed(!vm.enabled)
 
             SGroup(L("Keyboard", "Klavye")) {
-                SToggleRow(L("Keyboard tiling (Fn+Control+arrows)", "Klavyeyle yerleştirme (Fn+Ctrl+ok)"),
+                SToggleRow(L("Keyboard tiling (Fn+Control+arrows)", "Klavyeyle yerleştirme (Fn+Control+ok)"),
                            help: L("macOS Fn+Control+arrow shortcuts use Tunluk’s gap.",
                                    "macOS’in Fn+Control+ok kısayolları Tunluk’un boşluk ayarıyla yerleşir."),
                            isOn: $vm.keyboardTiling)
@@ -755,7 +752,7 @@ struct SettingsView: View {
             .dimmed(!vm.enabled)
 
             SGroup(L("Multiple displays", "Birden çok ekran")) {
-                SToggleRow(L("Sticky display edges", "Ekran kenarında yapış"),
+                SToggleRow(L("Sticky display edges", "Ekran kenarında yapışma"),
                            help: L("Slow drags pause at the edge between displays to offer snapping; fast drags pass through.",
                                    "Yavaş sürüklemede ekranlar arası kenarda durup yerleştirme sunar; hızlıda direkt geçer."),
                            isOn: $vm.stickyDisplayEdge)
@@ -787,12 +784,12 @@ struct SettingsView: View {
                                     Picker(L("Feedback strength", "Titreşim gücü"), selection: $vm.hapticPattern) {
                                         Text(L("Light", "Hafif")).tag(0)
                                         Text(L("Medium", "Orta")).tag(1)
-                                        Text(L("Strong", "Belirgin")).tag(2)
+                                        Text(L("Strong", "Güçlü")).tag(2)
                                     }
                                     .pickerStyle(.segmented)
                                     .labelsHidden()
                                     .accessibilityLabel(Text(L("Feedback strength", "Titreşim gücü")))
-                                    .frame(width: 168)
+                                    .frame(width: 196)
                                     Button(L("Try", "Dene")) { Haptics.tick(force: true) }
                                         .buttonStyle(SettingsButton())
                                 }
@@ -829,7 +826,7 @@ struct SettingsView: View {
                             Slider(value: $vm.middleScrollSpeed, in: 0.25...3)
                                 .accessibilityLabel(Text(L("Scroll speed", "Kaydırma hızı")))
                                 .frame(width: 160)
-                            Text(String(format: "%.2f×", vm.middleScrollSpeed))
+                            Text(String(format: "%.2f×", locale: Locale(identifier: language), vm.middleScrollSpeed))
                                 .monospacedDigit().foregroundColor(settingsHelp)
                                 .frame(width: 44, alignment: .trailing)
                         }
@@ -845,7 +842,8 @@ struct SettingsView: View {
                                list: \.middleScrollNeverApps, never: true)
             }
             .padding(.leading, 16)
-            .dimmed(!on)
+            .disabled(!on)
+            .opacity(on ? 1 : 0.85)
         }
     }
 
@@ -855,7 +853,7 @@ struct SettingsView: View {
             appRows(vm[keyPath: list], empty: L("No apps added yet", "Henüz uygulama eklenmedi")) { id in
                 vm[keyPath: list].removeAll { $0 == id }
             }
-            SAddRow(label: L("Add app to \(title)", "“\(title)” listesine uygulama ekle", "将 App 添加到“\(title)”")) { vm.addScrollApp(never: never) }
+            SAddRow(label: L("Add app to \(title)", "“\(title)” listesine uygulama ekle", "将应用添加到“\(title)”")) { vm.addScrollApp(never: never) }
         }
     }
 
@@ -878,16 +876,19 @@ struct SettingsView: View {
                         .accessibilityLabel(Text(L("Shortcut", "Kısayol")))
                         .controlWidth()
                     }
-                    SInfoRow(L("Hold the shortcut and press Tab to select a window. Release to switch. Space opens search, Return switches, and Esc cancels.",
-                                 "Kısayolu basılı tutup Tab ile seç; bırakınca pencereye geç. Boşluk aramayı açar; Enter geçiş, Esc iptal eder."))
+                    // "⌘ ⌥ Tab" -> "⌘ ⌥": the keys to keep held.
+                    let held = vm.switcherShortcut.title.replacingOccurrences(of: " Tab", with: "")
+                    SInfoRow(L("Hold \(held) and press Tab to select a window. Release to switch. Space opens search, Return switches, and Esc cancels.",
+                                 "\(held) basılı tutup Tab’a basarak seç; bırakınca pencereye geç. Boşluk aramayı açar; Enter geçiş, Esc iptal eder.",
+                                 "按住 \(held) 并按 Tab 选择窗口，松开即可切换。空格键打开搜索，回车键切换，Esc 取消。"))
                     if vm.switcherShortcut == .commandTab {
                         SInfoRow(L("While Tunluk is running, this shortcut opens Tunluk’s switcher instead of the macOS app switcher.",
                                    "Bu seçenekte Tunluk çalışırken macOS’in kendi uygulama değiştiricisi bu tuşla açılmaz."))
                     }
                     if vm.switcherTapFailed {
-                        SInfoRow(L("Command-Tab needs window control access. Check your permissions.",
-                                   "Komut-Tab için pencere denetimi iznini kontrol et.",
-                                   "请检查 Command-Tab 所需的窗口控制权限。"), warning: true)
+                        SInfoRow(L("⌘ Tab needs the \(PermissionCopy.controlTitle) permission. Check your permissions.",
+                                   "⌘ Tab için \(PermissionCopy.controlTitle) iznini kontrol et.",
+                                   "请检查 ⌘ Tab 所需的\(PermissionCopy.controlTitle)权限。"), warning: true)
                     }
                     if let failure = vm.shortcutFailure {
                         SInfoRow(failure.message, warning: true)
@@ -991,7 +992,7 @@ struct SettingsView: View {
 
             SGroup(L("Reset", "Sıfırla")) {
                 SRow(L("Undo Tunluk changes", "Tunluk değişikliklerini geri al"),
-                     help: L("Restores macOS settings that Tunluk changed.", "Tunluk’un değiştirdiği macOS ayarlarını eski haline getirir.", "将 Tunluk 更改过的 macOS 设置恢复为默认值。")) {
+                     help: L("Restores macOS settings that Tunluk changed.", "Tunluk’un değiştirdiği macOS ayarlarını eski haline getirir.", "将 Tunluk 更改过的 macOS 设置恢复到更改前的状态。")) {
                     Button(L("Reset all", "Hepsini sıfırla")) { vm.resetAppearance() }
                         .buttonStyle(SettingsButton())
                         .disabled(!systemCustomized)
@@ -1017,9 +1018,9 @@ struct SettingsView: View {
         SGroup(L("Excluded apps", "Hariç tutulan uygulamalar"),
                help: L("Exclusions override snapping and middle-button scrolling. Removing an exclusion restores the saved scrolling rule.",
                        "Hariç tutulan uygulamalarda yerleştirme ve orta tuşla kaydırma çalışmaz. Listeden çıkarınca kayıtlı kaydırma kuralı yeniden geçerli olur.",
-                       "排除的 App 不使用贴靠和中键滚动。取消排除后将恢复已保存的滚动规则。")) {
+                       "排除的应用不使用贴靠和中键滚动。取消排除后将恢复已保存的滚动规则。")) {
             appRows(vm.excluded, empty: L("No excluded apps", "Hiçbir uygulama hariç tutulmadı")) { vm.remove($0) }
-            SAddRow(label: L("Exclude an app", "Uygulamayı hariç tut", "排除 App")) { vm.addApp() }
+            SAddRow(label: L("Exclude an app", "Uygulamayı hariç tut", "排除应用")) { vm.addApp() }
         }
     }
 
@@ -1103,6 +1104,8 @@ private let settingsDanger = sAdaptive(NSColor(red: 0.80, green: 0.17, blue: 0.1
 private let settingsCard = sAdaptive(NSColor.white, NSColor(white: 1, alpha: 0.06))
 private let settingsCardShadow = sAdaptive(NSColor(white: 0, alpha: 0.06), NSColor.clear)
 private let settingsInset = sGrey(light: 0.945, dark: 0.13)
+// Off switch outline: at least 3:1 against both the light card and the track (dark value unchanged).
+private let settingsSwitchOffLine = sAdaptive(NSColor(white: 0, alpha: 0.52), NSColor(white: 1, alpha: 0.25))
 
 private extension View {
     /// Dimmed and non-interactive when `off`.
@@ -1259,7 +1262,7 @@ private struct SStatusRow: View {
     var body: some View {
         SRow(label, help: help) {
             if allowed {
-                Label(manage && Permissions.scopeUnavailable ? L("Check access", "İzni kontrol et", "检查权限") : limited ? L("Selected apps", "Seçili uygulamalar", "所选 App") : L("Allowed", "İzin verildi"), systemImage: (limited || (manage && Permissions.scopeUnavailable)) ? "circle.lefthalf.filled" : "checkmark.circle.fill")
+                Label(manage && Permissions.scopeUnavailable ? L("Check access", "İzni kontrol et", "检查权限") : limited ? L("Selected apps", "Seçili uygulamalar", "所选应用") : L("Allowed", "İzin verildi"), systemImage: (limited || (manage && Permissions.scopeUnavailable)) ? "circle.lefthalf.filled" : "checkmark.circle.fill")
                     .font(BrandFont.text(12))
                     .foregroundColor(settingsSilver)
                 if manage {
@@ -1270,7 +1273,7 @@ private struct SStatusRow: View {
                     Label(L("Not allowed", "İzin verilmedi"), systemImage: "exclamationmark.circle.fill")
                         .font(BrandFont.text(12))
                         .foregroundColor(settingsHelp)
-                    Button(manage ? L("Choose Apps…", "Uygulama Seç…", "选择 App…")
+                    Button(manage ? L("Choose Apps…", "Uygulama Seç…", "选择应用…")
                                   : L("Open System Settings", "Sistem Ayarları’nı aç", "打开系统设置"), action: action)
                         .buttonStyle(SettingsPrimaryButton())
                 }
@@ -1306,16 +1309,7 @@ private struct SilverSwitchStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         Button { configuration.isOn.toggle() } label: {
             SRow(label, help: help) {
-                ZStack(alignment: configuration.isOn ? .trailing : .leading) {
-                    Capsule()
-                        .fill(configuration.isOn ? settingsSilver : sInk(0.12))
-                        .overlay(Capsule().strokeBorder(sInk(configuration.isOn ? 0 : 0.25), lineWidth: 1))
-                    Circle()
-                        .fill(configuration.isOn ? sGrey(light: 1, dark: 0.10) : sGrey(light: 1, dark: 0.72))
-                        .padding(3)
-                }
-                .frame(width: 38, height: 22)
-                .animation(.easeOut(duration: 0.12), value: configuration.isOn)
+                SilverSwitch(isOn: configuration.isOn)
             }
             .contentShape(Rectangle())
         }
@@ -1323,6 +1317,24 @@ private struct SilverSwitchStyle: ToggleStyle {
         .accessibilityRepresentation {
             Toggle(isOn: configuration.$isOn) { configuration.label }
         }
+    }
+}
+
+/// The one switch drawing, shared by Settings and the setup wizard.
+struct SilverSwitch: View {
+    let isOn: Bool
+
+    var body: some View {
+        ZStack(alignment: isOn ? .trailing : .leading) {
+            Capsule()
+                .fill(isOn ? settingsSilver : sInk(0.12))
+                .overlay(Capsule().strokeBorder(isOn ? Color.clear : settingsSwitchOffLine, lineWidth: 1))
+            Circle()
+                .fill(isOn ? sGrey(light: 1, dark: 0.10) : sGrey(light: 0.45, dark: 0.72))
+                .padding(3)
+        }
+        .frame(width: 38, height: 22)
+        .animation(.easeOut(duration: 0.12), value: isOn)
     }
 }
 
