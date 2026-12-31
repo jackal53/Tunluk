@@ -481,6 +481,13 @@ private struct OnboardingView: View {
         }
         .id(light)   // redraw the canvas background with the new appearance
     }
+    /// Kept out of `welcomeScreen`: Xcode 26 cannot type-check the joined text inside that view in time.
+    private var welcomeTitle: Text {
+        let before: Text = Text(L("Welcome to ", "", "欢迎使用 ")).font(BrandFont.text(28, .medium))
+        let name: Text = Text("Tunluk").font(BrandFont.wordmark(28))
+        let after: Text = Text(L("", "’a hoş geldin", "")).font(BrandFont.text(28, .medium))
+        return before + name + after
+    }
     private var welcomeScreen: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: debug || reduceMotion || !visibility.visible)) { context in
             let t = debug || reduceMotion ? 1.9 : context.date.timeIntervalSince(state.welcomeStart)
@@ -493,9 +500,7 @@ private struct OnboardingView: View {
                 VStack(spacing: 0) {
                     logoView(108).scaleEffect(0.84 + 0.16 * logoIn)
                         .blur(radius: 8 * (1 - logoIn)).opacity(logoIn)
-                    (Text(L("Welcome to ", "", "欢迎使用 ")).font(BrandFont.text(28, .medium))
-                     + Text("Tunluk").font(BrandFont.wordmark(28))
-                     + Text(L("", "’a hoş geldin", "")).font(BrandFont.text(28, .medium)))
+                    welcomeTitle
                         .foregroundStyle(Silver.title)
                         .padding(.leading, 6).padding(.top, 34)
                         .blur(radius: 5 * (1 - textIn)).offset(y: 6 * (1 - textIn)).opacity(textIn)
